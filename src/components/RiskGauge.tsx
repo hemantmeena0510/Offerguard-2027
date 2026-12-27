@@ -81,7 +81,7 @@ export default function RiskGauge({ score, riskLevel, fingerprint }: RiskGaugePr
             strokeDasharray="var(--og-risk-score)"
             className="og-risk-gauge__arc"
           />
-          <g className="og-risk-gauge__needle" transform={`rotate(${needleRotation} 100 100)`}>
+          <g className="og-risk-gauge__needle">
             <line
               x1="100"
               y1="100"
@@ -108,10 +108,10 @@ export default function RiskGauge({ score, riskLevel, fingerprint }: RiskGaugePr
       </div>
 
       <div className="mt-3 rounded-lg border border-og-line bg-og-bg px-3 py-2">
-        <p className="text-[10px] font-medium uppercase tracking-wider text-og-dim">Local scan fingerprint</p>
+        <p className="text-[10px] font-medium uppercase tracking-wider text-og-dim">Scan fingerprint</p>
         <p className="mt-1 break-all font-mono text-xs text-og-green">{fingerprint}</p>
         <p className="mt-1 text-[10px] leading-4 text-og-dim">
-          A local correlation ID, not a keyed HMAC or a community report.
+          A deterministic content fingerprint used to group repeat scans, not a user identity.
         </p>
       </div>
     </section>

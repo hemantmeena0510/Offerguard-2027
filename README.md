@@ -26,9 +26,11 @@ Signals contribute to a risk score and LOW, MEDIUM, or HIGH assessment. The brow
 - **No raw offer messages in the database.** The campus log stores a fingerprint, threat vector, risk score and level, a short signal title, an anonymous campus tag, aggregate hit count, status, and timestamp.
 - **No sender address, message body, QR payload, or full offer URL is written to the campus log.** The signal title is selected from the detection engine’s matched signals rather than copied from the submitted message.
 - **URL inspection is a separate, stateless Edge Function.** It sends a `HEAD` request and does not persist the submitted URL or fetch a page body.
+- **Completed scans use the existing Supabase RPC** to save only the fingerprint and threat metadata. The scanner shows a write failure explicitly and refreshes the campus anomaly feed after a successful write.
+- **Extracted URLs are inspected independently** through `inspect-offer`; the URL is not included in the campus threat log. The scanner displays the result and redirect count, or explains when inspection is unavailable.
 - **SSRF protections** allow only HTTP(S), reject credentials and local/private/reserved destinations (including private DNS answers), re-check every redirect, cap redirects at three, and enforce a four-second total inspection timeout.
 - **RLS** allows anonymous reads of campus aggregates. Anonymous writes to the table are revoked; scan aggregation is performed through the `increment_threat_hit` RPC, which marks a fingerprint `SPIKE_DETECTED` at three or more hits.
-- **No Supabase configuration is required for local UI use.** Without environment variables, the client uses seeded anomaly examples and local-only scan results.
+- **No Supabase configuration is required for local UI use.** Without environment variables, the client uses seeded anomaly examples and local-only scan metadata; URL inspection is unavailable.
 
 Fingerprints are pseudonymous deterministic identifiers, not user accounts. Do not add personally identifying details to campus tags or signal titles.
 
