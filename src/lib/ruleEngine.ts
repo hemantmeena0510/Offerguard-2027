@@ -1,0 +1,364 @@
+import { parseQrPayload } from './qrDecoder';
+import type {
+  MatchedSignal,
+  QrDecodeResult,
+  RiskLevel,
+  ScanInput,
+  ScanResult,
+} from '../types/scan';
+
+const URL_REGEX = /https?:\/\/[^\s"'<>]+/gi;
+const UPI_REGEX = /\b[a-zA-Z0-9._-]{2,}@(okaxis|okhdfcbank|okicici|oksbi|ybl|ibl|axl|paytm|upi|apl|fbl)\b/gi;
+
+const FREE_WEBMAIL_DOMAINS = [
+  'gmail.com',
+  'yahoo.com',
+  'yahoo.in',
+  'outlook.com',
+  'hotmail.com',
+  'rediffmail.com',
+  'proton.me',
+  'protonmail.com',
+];
+
+const IMPERSONATED_BRANDS = [
+  'tcs',
+  'infosys',
+  'wipro',
+  'google',
+  'amazon',
+  'microsoft',
+  'deloitte',
+  'accenture',
+  'flipkart',
+  'swiggy',
+  'zomato',
+  'razorpay',
+  'hdfc',
+  'icici',
+  'cognizant',
+  'capgemini',
+  'ibm',
+  'meta',
+];
+
+const SHORTENER_DOMAINS = [
+  'bit.ly',
+  'tinyurl.com',
+  't.co',
+  'cutt.ly',
+  'rb.gy',
+  'is.gd',
+  'shorturl.at',
+  'rebrand.ly',
+];
+
+const HIGH_RISK_TLDS = [
+  '.xyz',
+  '.top',
+  '.click',
+  '.tk',
+  '.ml',
+  '.ga',
+  '.cf',
+  '.buzz',
+  '.work',
+  '.online',
+  '.site',
+  '.icu',
+];
+
+function computeDeterministicFingerprint(raw: string): string {
+  // Fast deterministic 64-bit FNV-1a hex fingerprint (raw text never leaves client)
+  let h1 = 0xdeadbeef ^ raw.length;
+  let h2 = 0x41c6ce57 ^ raw.length;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hex = ((h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')).toUpperCase();
+  return `OG-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+}
+
+function getHostname(urlStr: string): string | null {
+  try {
+    return new URL(urlStr).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function buildComplaintDraft(
+  score: number,
+  riskLevel: RiskLevel,
+  signals: MatchedSignal[],
+  urls: string[],
+  upiIds: string[],
+  senderEmail?: string,
+  fingerprint?: string
+): string {
+  const signalList = signals.map((s, i) => `${i + 1}. [${s.layer}] ${s.title}: ${s.detail}`).join('\n');
+  return [
+    'INCIDENT SUMMARY FOR NATIONAL CYBER CRIME REPORTING PORTAL (cybercrime.gov.in / Helpline 1930)',
+    `Category: Online Job / Internship Fraud (Quishing / Phishing)`,
+    `OfferGuard Risk Assessment: ${riskLevel} (${score}/100) | Hash ID: ${fingerprint ?? 'N/A'}`,
+    senderEmail ? `Suspected Sender Email: ${senderEmail}` : null,
+    upiIds.length ? `Suspected UPI IDs: ${upiIds.join(', ')}` : null,
+    urls.length ? `Suspected URLs: ${urls.join(', ')}` : null,
+    '',
+    'Observed Red-Flag Indicators:',
+    signalList || 'None recorded.',
+    '',
+    'Action Requested: Please flag the above UPI IDs/URLs and preserve transaction trails if payment was initiated.',
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+}
+
+export function analyzeOffer(input: ScanInput): ScanResult {
+  const signals: MatchedSignal[] = [];
+  const text = input.offerText.trim();
+  const lower = text.toLowerCase();
+  const senderEmail = input.senderEmail?.trim().toLowerCase() ?? '';
+  const qrDecoded: QrDecodeResult | null = input.qrPayload?.trim()
+    ? parseQrPayload(input.qrPayload)
+    : null;
+
+  // Gather all URLs across text, explicit URL box, and QR payload
+  const urlSet = new Set<string>();
+  for (const u of text.match(URL_REGEX) ?? []) urlSet.add(u);
+  if (input.offerUrl?.trim()) {
+    const cleaned = input.offerUrl.trim();
+    urlSet.add(/^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`);
+  }
+  if (qrDecoded) {
+    for (const u of qrDecoded.extractedUrls) urlSet.add(u);
+  }
+  const extractedUrls = Array.from(urlSet);
+
+  // Gather all UPI IDs across text and QR payload
+  const upiSet = new Set<string>();
+  for (const u of text.match(UPI_REGEX) ?? []) upiSet.add(u.toLowerCase());
+  if (qrDecoded?.upiVpa) upiSet.add(qrDecoded.upiVpa.toLowerCase());
+  const extractedUpiIds = Array.from(upiSet);
+
+  // --- LAYER 1: PAYMENT & FEE TRAPS ---
+  const feeMatch = text.match(
+    /(registration|onboarding|security|laptop|training|verification|processing|kit|id\s*card)\s*(fee|deposit|charge|amount|payment)/i
+  );
+  if (feeMatch) {
+    signals.push({
+      id: 'pay-upfront-fee',
+      layer: 'PAYMENT_TRAP',
+      title: 'Upfront Fee or Refundable Deposit Demand',
+      detail: 'Legitimate Indian internships and recruiters never charge registration, laptop, or verification fees.',
+      weight: 35,
+      evidence: feeMatch[0],
+    });
+  }
+
+  const rupeeAskMatch = text.match(/(?:rs\.?|inr|₹)\s*[0-9,]{3,6}/i);
+  if (rupeeAskMatch && /(pay|send|transfer|deposit|upi|qr|scan)/i.test(lower)) {
+    signals.push({
+      id: 'pay-rupee-demand',
+      layer: 'PAYMENT_TRAP',
+      title: 'Explicit Monetary Transfer Requested',
+      detail: `Offer asks the candidate to pay ${rupeeAskMatch[0]} during hiring or onboarding.`,
+      weight: 25,
+      evidence: rupeeAskMatch[0],
+    });
+  }
+
+  if (extractedUpiIds.length > 0) {
+    signals.push({
+      id: 'pay-personal-upi',
+      layer: 'PAYMENT_TRAP',
+      title: 'Personal UPI Handle Detected',
+      detail: 'Payment is directed to a personal/consumer UPI VPA rather than a verified corporate gateway.',
+      weight: 20,
+      evidence: extractedUpiIds.join(', '),
+    });
+  }
+
+  // --- LAYER 2: URGENCY, COERCION & UNSOLICITED PATTERNS ---
+  const urgencyMatch = text.match(
+    /(within\s*\d+\s*(min|mins|minutes|hr|hrs|hours)|today\s*only|urgent|immediately|slot\s*will\s*be\s*(cancelled|forfeited|revoked)|last\s*chance|before\s*\d+\s*(pm|am))/i
+  );
+  if (urgencyMatch) {
+    signals.push({
+      id: 'urg-artificial-deadline',
+      layer: 'URGENCY_COERCION',
+      title: 'Artificial Deadline / Urgency Pressure',
+      detail: 'High-pressure countdowns are used to stop students from checking with their placement cell.',
+      weight: 18,
+      evidence: urgencyMatch[0],
+    });
+  }
+
+  const noInterviewMatch = text.match(
+    /(direct\s*selection|no\s*interview|guaranteed\s*(job|internship|placement)|earn\s*(rs\.?|₹)?\s*\d[\d,]*\s*(\/|per)\s*(day|week)|part[-\s]?time\s*task)/i
+  );
+  if (noInterviewMatch) {
+    signals.push({
+      id: 'urg-too-good',
+      layer: 'URGENCY_COERCION',
+      title: 'Unrealistic Selection / Task-Fraud Bait',
+      detail: 'Direct selection without interviews or high daily task payouts match MHA-flagged job-scam scripts.',
+      weight: 20,
+      evidence: noInterviewMatch[0],
+    });
+  }
+
+  if (/(whatsapp|telegram)/i.test(lower) && /(hr|onboarding|interview|confirm|join)/i.test(lower)) {
+    signals.push({
+      id: 'urg-chat-only',
+      layer: 'URGENCY_COERCION',
+      title: 'Unofficial WhatsApp / Telegram Onboarding',
+      detail: 'Moving hiring conversations off corporate email onto WhatsApp/Telegram weakens auditability.',
+      weight: 10,
+      evidence: 'WhatsApp/Telegram onboarding channel',
+    });
+  }
+
+  // --- LAYER 3: DOMAIN, EMAIL & BRAND IMPERSONATION ---
+  const mentionedBrand = IMPERSONATED_BRANDS.find((b) => new RegExp(`\\b${b}\\b`, 'i').test(lower));
+
+  if (senderEmail.includes('@')) {
+    const domain = senderEmail.split('@')[1];
+    if (FREE_WEBMAIL_DOMAINS.includes(domain)) {
+      signals.push({
+        id: 'dom-free-webmail',
+        layer: 'DOMAIN_IDENTITY',
+        title: mentionedBrand
+          ? `Brand Impersonation via Free Webmail (${mentionedBrand.toUpperCase()})`
+          : 'Recruiter Using Free Personal Email',
+        detail: `Sender uses @${domain} instead of an official corporate domain.`,
+        weight: mentionedBrand ? 28 : 14,
+        evidence: senderEmail,
+      });
+    }
+  }
+
+  for (const url of extractedUrls) {
+    const host = getHostname(url);
+    if (!host) continue;
+
+    if (SHORTENER_DOMAINS.some((s) => host === s || host.endsWith(`.${s}`))) {
+      signals.push({
+        id: `dom-shortener-${host}`,
+        layer: 'DOMAIN_IDENTITY',
+        title: 'Obfuscated URL Shortener',
+        detail: `Shortened link (${host}) hides the real destination domain from inspection.`,
+        weight: 18,
+        evidence: url,
+      });
+    }
+
+    if (HIGH_RISK_TLDS.some((tld) => host.endsWith(tld))) {
+      signals.push({
+        id: `dom-tld-${host}`,
+        layer: 'DOMAIN_IDENTITY',
+        title: 'High-Risk / Disposable Domain TLD',
+        detail: `Domain "${host}" uses a low-cost TLD commonly abused in phishing kits.`,
+        weight: 22,
+        evidence: host,
+      });
+    }
+
+    if (url.startsWith('http://')) {
+      signals.push({
+        id: `dom-insecure-http-${host}`,
+        layer: 'DOMAIN_IDENTITY',
+        title: 'Unencrypted HTTP Link',
+        detail: 'Offer portal lacks HTTPS encryption—unsafe for identity documents or payments.',
+        weight: 12,
+        evidence: url,
+      });
+    }
+
+    if (mentionedBrand && host.includes(mentionedBrand) && !host.endsWith(`${mentionedBrand}.com`) && !host.endsWith(`${mentionedBrand}.in`)) {
+      signals.push({
+        id: `dom-lookalike-${host}`,
+        layer: 'DOMAIN_IDENTITY',
+        title: `Lookalike Domain Spoofing ${mentionedBrand.toUpperCase()}`,
+        detail: `Host "${host}" embeds the brand name without belonging to the official corporate root domain.`,
+        weight: 30,
+        evidence: host,
+      });
+    }
+  }
+
+  // --- LAYER 4: QUISHING / QR CODE ANALYSIS (FZ-1) ---
+  if (qrDecoded) {
+    if (qrDecoded.isUpiIntent) {
+      signals.push({
+        id: 'qr-upi-quishing',
+        layer: 'QUISHING_QR',
+        title: 'Quishing Alert: QR Triggers Outgoing UPI Payment',
+        detail: `Scanning this QR initiates a payment${qrDecoded.upiAmount ? ` of ₹${qrDecoded.upiAmount}` : ''} to ${qrDecoded.upiVpa ?? 'an external VPA'}. You NEVER scan a QR code to receive a stipend or verify an offer.`,
+        weight: 40,
+        evidence: qrDecoded.rawPayload.slice(0, 90),
+      });
+    } else if (qrDecoded.extractedUrls.length > 0) {
+      const qrHost = getHostname(qrDecoded.extractedUrls[0]);
+      if (qrHost && /^\d{1,3}(\.\d{1,3}){3}$/.test(qrHost)) {
+        signals.push({
+          id: 'qr-ip-literal',
+          layer: 'QUISHING_QR',
+          title: 'Quishing Alert: QR Points to Raw IP Address',
+          detail: `QR code redirects directly to raw IP "${qrHost}" instead of a verifiable company domain.`,
+          weight: 35,
+          evidence: qrDecoded.extractedUrls[0],
+        });
+      } else {
+        signals.push({
+          id: 'qr-external-redirect',
+          layer: 'QUISHING_QR',
+          title: 'QR Code Redirects to External Web Portal',
+          detail: `Decoded QR destination (${qrHost ?? qrDecoded.extractedUrls[0]}) inspected against phishing rules.`,
+          weight: 10,
+          evidence: qrDecoded.extractedUrls[0],
+        });
+      }
+    }
+  }
+
+  const rawScore = signals.reduce((sum, s) => sum + s.weight, 0);
+  const score = Math.min(100, Math.max(0, rawScore));
+  const riskLevel: RiskLevel = score >= 60 ? 'HIGH' : score >= 28 ? 'MEDIUM' : 'LOW';
+
+  const normalizedForHash = [
+    lower.replace(/\s+/g, ' '),
+    senderEmail,
+    extractedUrls.join('|'),
+    extractedUpiIds.join('|'),
+    qrDecoded?.rawPayload ?? '',
+  ].join('::');
+
+  const fingerprint = computeDeterministicFingerprint(normalizedForHash);
+  const complaintDraft = buildComplaintDraft(
+    score,
+    riskLevel,
+    signals,
+    extractedUrls,
+    extractedUpiIds,
+    senderEmail || undefined,
+    fingerprint
+  );
+
+  return {
+    score,
+    riskLevel,
+    signals: signals.sort((a, b) => b.weight - a.weight),
+    extractedUrls,
+    extractedUpiIds,
+    qrDecoded,
+    fingerprint,
+    scannedAt: new Date().toISOString(),
+    vector: qrDecoded ? 'QR_QUISHING' : input.vector,
+    complaintDraft,
+  };
+}
