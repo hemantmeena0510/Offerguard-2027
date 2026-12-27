@@ -8,8 +8,6 @@
 - [ ] Docs / Deployment
 
 ## Verification
-- [ ] Tested locally (
-pm run dev)
-- [ ] Build passes (
-pm run build)
+- [ ] Tested locally (`npm run dev`)
+- [ ] Build passes (`npm run build`)
 - [ ] No secrets or .env files committed

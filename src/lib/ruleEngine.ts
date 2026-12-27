@@ -279,7 +279,14 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       });
     }
 
-    if (mentionedBrand && host.includes(mentionedBrand) && !host.endsWith(`${mentionedBrand}.com`) && !host.endsWith(`${mentionedBrand}.in`)) {
+    const isOfficialBrandDomain =
+      mentionedBrand !== undefined &&
+      (host === `${mentionedBrand}.com` ||
+        host.endsWith(`.${mentionedBrand}.com`) ||
+        host === `${mentionedBrand}.in` ||
+        host.endsWith(`.${mentionedBrand}.in`));
+
+    if (mentionedBrand && host.includes(mentionedBrand) && !isOfficialBrandDomain) {
       signals.push({
         id: `dom-lookalike-${host}`,
         layer: 'DOMAIN_IDENTITY',

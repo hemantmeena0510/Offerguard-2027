@@ -42,23 +42,27 @@ export function parseQrPayload(raw: string): QrDecodeResult {
 }
 
 export async function decodeQrFromImageFile(file: File): Promise<QrDecodeResult> {
-  const imageBitmap = await createImageBitmap(file);
   const canvas = document.createElement('canvas');
-  canvas.width = imageBitmap.width;
-  canvas.height = imageBitmap.height;
-
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Browser canvas context is unavailable.');
   }
 
-  ctx.drawImage(imageBitmap, 0, 0);
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+  const imageBitmap = await createImageBitmap(file);
+  canvas.width = imageBitmap.width;
+  canvas.height = imageBitmap.height;
 
-  if (!decoded || !decoded.data) {
-    throw new Error('No readable QR code found in this image. Try a clearer crop.');
+  try {
+    ctx.drawImage(imageBitmap, 0, 0);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+
+    if (!decoded || !decoded.data) {
+      throw new Error('No readable QR code found in this image. Try a clearer crop.');
+    }
+
+    return parseQrPayload(decoded.data);
+  } finally {
+    imageBitmap.close();
   }
-
-  return parseQrPayload(decoded.data);
 }

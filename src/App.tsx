@@ -3,7 +3,6 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-  AlertTriangle,
   Copy,
   Check,
   Flag,
@@ -11,7 +10,7 @@ import {
   PhoneCall,
   ExternalLink,
 } from 'lucide-react'
-import { scanOfferLocally } from './lib/ruleEngine'
+import { analyzeOffer } from './lib/ruleEngine'
 import type { RiskLevel, ScanResult } from './types/scan'
 
 const SAMPLE_OFFERS = [
@@ -48,7 +47,15 @@ function RiskGauge({ level }: { level: RiskLevel }) {
 
 export default function App() {
   const [input, setInput] = useState(SAMPLE_OFFERS[0].text)
-  const [result, setResult] = useState<ScanResult | null>(() => scanOfferLocally(SAMPLE_OFFERS[0].text))
+  const [result, setResult] = useState<ScanResult | null>(() =>
+    analyzeOffer({
+      offerText: SAMPLE_OFFERS[0].text,
+      senderEmail: '',
+      offerUrl: '',
+      qrPayload: '',
+      vector: 'WHATSAPP_TEXT',
+    }),
+  )
   const [showTriage, setShowTriage] = useState(false)
   const [branch, setBranch] = useState<TriageBranch>(null)
   const [copied, setCopied] = useState(false)
@@ -56,7 +63,15 @@ export default function App() {
 
   const handleScan = () => {
     if (!input.trim()) return
-    setResult(scanOfferLocally(input))
+    setResult(
+      analyzeOffer({
+        offerText: input,
+        senderEmail: '',
+        offerUrl: '',
+        qrPayload: '',
+        vector: 'WHATSAPP_TEXT',
+      }),
+    )
     setShowTriage(false)
     setBranch(null)
     setReported(false)
@@ -64,30 +79,22 @@ export default function App() {
 
   const handleCopyComplaint = async () => {
     if (!result) return
-    const summary = [
-      'OFFERGUARD INCIDENT SUMMARY (Student-Confirmed)',
-      `Risk Level: ${result.level} (${result.signals.length} deterministic signals matched)`,
-      'Matched Signals:',
-      ...result.signals.map((s, i) => `${i + 1}. [${s.layer}] ${s.title}${s.matchedText ? ` ("${s.matchedText}")` : ''}`),
-      '',
-      'Note: Please attach payment UTR/transaction ID, screenshots, and sender phone/handle before submitting on cybercrime.gov.in.',
-    ].join('\n')
-    await navigator.clipboard.writeText(summary)
+    await navigator.clipboard.writeText(result.complaintDraft)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
 
   const levelColor =
-    result?.level === 'HIGH'
+    result?.riskLevel === 'HIGH'
       ? 'text-[#FF4A3D] border-[#FF4A3D]'
-      : result?.level === 'MEDIUM'
+      : result?.riskLevel === 'MEDIUM'
       ? 'text-[#FFB21A] border-[#FFB21A]'
       : 'text-[#2EE6A6] border-[#2EE6A6]'
 
   const badgeBg =
-    result?.level === 'HIGH'
+    result?.riskLevel === 'HIGH'
       ? 'bg-[#FF4A3D] text-[#070A08]'
-      : result?.level === 'MEDIUM'
+      : result?.riskLevel === 'MEDIUM'
       ? 'bg-[#FFB21A] text-[#070A08]'
       : 'bg-[#2EE6A6] text-[#070A08]'
 
@@ -146,7 +153,15 @@ export default function App() {
                   key={sample.label}
                   onClick={() => {
                     setInput(sample.text)
-                    setResult(scanOfferLocally(sample.text))
+                    setResult(
+                      analyzeOffer({
+                        offerText: sample.text,
+                        senderEmail: '',
+                        offerUrl: '',
+                        qrPayload: '',
+                        vector: 'WHATSAPP_TEXT',
+                      }),
+                    )
                     setShowTriage(false)
                     setBranch(null)
                   }}
@@ -164,13 +179,13 @@ export default function App() {
           {result && (
             <div className="bg-[#101711] border border-[#2A362C] rounded-xl p-5">
               <div className="flex flex-col sm:flex-row items-center gap-6 pb-5 border-b border-[#1E2A20]">
-                <RiskGauge level={result.level} />
+                <RiskGauge level={result.riskLevel} />
                 <div className="text-center sm:text-left">
                   <span className={`inline-block text-xs font-mono font-bold px-3 py-1 rounded-full ${badgeBg}`}>
                     {result.signals.length} SIGNAL{result.signals.length === 1 ? '' : 'S'} MATCHED
                   </span>
                   <h2 className={`text-3xl font-black mt-2 ${levelColor.split(' ')[0]}`}>
-                    RESULT: {result.level}
+                    RESULT: {result.riskLevel}
                   </h2>
                   <p className="text-xs text-[#9AA696] mt-1">
                     Deterministic rules only · Zero LLM hallucination
@@ -200,9 +215,9 @@ export default function App() {
                         </span>
                       </div>
                       <p className="text-xs text-[#9AA696] mt-1">{sig.detail}</p>
-                      {sig.matchedText && (
+                      {sig.evidence && (
                         <span className="inline-block mt-1.5 text-xs font-mono px-2 py-0.5 rounded bg-[#3B1818] text-[#FF8A80]">
-                          Matched: “{sig.matchedText}”
+                          Matched: “{sig.evidence}”
                         </span>
                       )}
                     </div>
@@ -212,7 +227,7 @@ export default function App() {
 
               {/* Action CTAs matching Slide 4 */}
               <div className="mt-5 flex flex-wrap gap-2.5">
-                {result.level !== 'LOW' && (
+                {result.riskLevel !== 'LOW' && (
                   <button
                     onClick={() => setShowTriage(true)}
                     className="flex-1 bg-[#FF4A3D] hover:bg-[#ff6257] text-[#070A08] font-bold text-xs py-2.5 px-4 rounded-full flex items-center justify-center gap-1.5 transition cursor-pointer"
