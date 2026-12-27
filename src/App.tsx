@@ -133,48 +133,33 @@ function App() {
   const scanRunRef = useRef(0)
   const anomalyRequestRef = useRef(0)
 
-  const refreshAnomalies = useCallback(async (): Promise<AnomalyLogEntry[] | null> => {
+  const refreshAnomalies = useCallback((): Promise<AnomalyLogEntry[] | null> => {
     const requestId = ++anomalyRequestRef.current
 
-    try {
-      const entries = await fetchCampusAnomalies()
-      if (requestId === anomalyRequestRef.current) {
-        setCampusAnomalies(entries)
-        setAnomalyError('')
-        setAnomalySource(isSupabaseConfigured ? 'live' : 'local')
-      }
-      return entries
-    } catch (error) {
-      if (requestId === anomalyRequestRef.current) {
-        setAnomalyError(getErrorMessage(error))
-        setAnomalySource('error')
-      }
-      return null
-    } finally {
-      if (requestId === anomalyRequestRef.current) setIsLoadingAnomalies(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    const requestId = ++anomalyRequestRef.current
-    void fetchCampusAnomalies()
+    return fetchCampusAnomalies()
       .then((entries) => {
         if (requestId === anomalyRequestRef.current) {
           setCampusAnomalies(entries)
           setAnomalyError('')
           setAnomalySource(isSupabaseConfigured ? 'live' : 'local')
         }
+        return entries
       })
-      .catch((fetchError: unknown) => {
+      .catch((error: unknown) => {
         if (requestId === anomalyRequestRef.current) {
-          setAnomalyError(getErrorMessage(fetchError))
+          setAnomalyError(getErrorMessage(error))
           setAnomalySource('error')
         }
+        return null
       })
       .finally(() => {
         if (requestId === anomalyRequestRef.current) setIsLoadingAnomalies(false)
       })
   }, [])
+
+  useEffect(() => {
+    void refreshAnomalies()
+  }, [refreshAnomalies])
 
   useEffect(() => {
     const elements = document.querySelectorAll<HTMLElement>('[data-reveal]')
@@ -230,20 +215,39 @@ function App() {
     if ('value' in recordOutcome) {
       const savedScan = recordOutcome.value
       setLastRecordedScan(savedScan)
-      setIsLoadingAnomalies(true)
-      const fetchedEntries = await refreshAnomalies()
-      if (scanId !== scanRunRef.current) return
+      if (isSupabaseConfigured) {
+        setIsLoadingAnomalies(true)
+        const fetchedEntries = await refreshAnomalies()
+        if (scanId !== scanRunRef.current) return
 
-      if (fetchedEntries) {
-        setCampusAnomalies([
-          savedScan,
-          ...fetchedEntries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
-        ].slice(0, 100))
+        if (fetchedEntries) {
+          setCampusAnomalies([
+            savedScan,
+            ...fetchedEntries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
+          ].slice(0, 100))
+        } else {
+          setCampusAnomalies((entries) => [
+            savedScan,
+            ...entries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
+          ].slice(0, 100))
+        }
       } else {
-        setCampusAnomalies((entries) => [
-          savedScan,
-          ...entries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
-        ].slice(0, 100))
+        setCampusAnomalies((entries) => {
+          const existingEntry = entries.find((entry) => entry.fingerprint === savedScan.fingerprint)
+          if (!existingEntry) return [savedScan, ...entries].slice(0, 100)
+
+          const hitCount = existingEntry.hitCount + 1
+          const status = existingEntry.status === 'REPORTED_1930'
+            ? existingEntry.status
+            : hitCount >= 3
+              ? 'SPIKE_DETECTED'
+              : existingEntry.status
+
+          return [
+            { ...savedScan, id: existingEntry.id, hitCount, status },
+            ...entries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
+          ].slice(0, 100)
+        })
       }
     } else {
       setScanRecordError(recordOutcome.error)
