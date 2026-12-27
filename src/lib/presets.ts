@@ -84,4 +84,4 @@ export const SEED_ANOMALY_LOGS: AnomalyLogEntry[] = [
     hitCount: 2,
     status: 'MONITORING',
   },
-];git checkout main
+];
