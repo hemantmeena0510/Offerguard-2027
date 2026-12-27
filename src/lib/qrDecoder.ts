@@ -1,7 +1,21 @@
 import jsQR from 'jsqr';
 import type { QrDecodeResult } from '../types/scan';
 
-const URL_REGEX = /https?:\/\/[^\s"'<>]+/gi;
+export const URL_REGEX = /https?:\/\/[^\s"'<>]+/gi;
+
+export function extractCleanUrls(text: string): string[] {
+  return (text.match(URL_REGEX) ?? [])
+    .map((url) => url.replace(/[.,);!?]+$/, ''))
+    .filter((url) => url.length > 0);
+}
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
 
 export function parseQrPayload(raw: string): QrDecodeResult {
   const trimmed = raw.trim();
@@ -23,13 +37,13 @@ export function parseQrPayload(raw: string): QrDecodeResult {
       const paMatch = trimmed.match(/[?&]pa=([^&]+)/i);
       const pnMatch = trimmed.match(/[?&]pn=([^&]+)/i);
       const amMatch = trimmed.match(/[?&]am=([^&]+)/i);
-      upiVpa = paMatch ? decodeURIComponent(paMatch[1]) : undefined;
-      upiPayee = pnMatch ? decodeURIComponent(pnMatch[1]) : undefined;
-      upiAmount = amMatch ? decodeURIComponent(amMatch[1]) : undefined;
+      upiVpa = paMatch ? safeDecodeURIComponent(paMatch[1]) : undefined;
+      upiPayee = pnMatch ? safeDecodeURIComponent(pnMatch[1]) : undefined;
+      upiAmount = amMatch ? safeDecodeURIComponent(amMatch[1]) : undefined;
     }
   }
 
-  const extractedUrls = trimmed.match(URL_REGEX) ?? [];
+  const extractedUrls = extractCleanUrls(trimmed);
 
   return {
     rawPayload: trimmed,
@@ -42,23 +56,27 @@ export function parseQrPayload(raw: string): QrDecodeResult {
 }
 
 export async function decodeQrFromImageFile(file: File): Promise<QrDecodeResult> {
-  const imageBitmap = await createImageBitmap(file);
   const canvas = document.createElement('canvas');
-  canvas.width = imageBitmap.width;
-  canvas.height = imageBitmap.height;
-
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Browser canvas context is unavailable.');
   }
 
-  ctx.drawImage(imageBitmap, 0, 0);
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+  const imageBitmap = await createImageBitmap(file);
+  canvas.width = imageBitmap.width;
+  canvas.height = imageBitmap.height;
 
-  if (!decoded || !decoded.data) {
-    throw new Error('No readable QR code found in this image. Try a clearer crop.');
+  try {
+    ctx.drawImage(imageBitmap, 0, 0);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+
+    if (!decoded || !decoded.data) {
+      throw new Error('No readable QR code found in this image. Try a clearer crop.');
+    }
+
+    return parseQrPayload(decoded.data);
+  } finally {
+    imageBitmap.close();
   }
-
-  return parseQrPayload(decoded.data);
 }
