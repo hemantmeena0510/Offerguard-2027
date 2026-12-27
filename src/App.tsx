@@ -1,344 +1,608 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ChangeEvent, DragEvent } from 'react'
 import {
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  Copy,
-  Check,
-  Flag,
   ArrowRight,
-  PhoneCall,
-  ExternalLink,
+  CheckCircle2,
+  FileText,
+  LoaderCircle,
+  Link2,
+  Mail,
+  Menu,
+  QrCode,
+  Search,
+  Shield,
+  Upload,
+  X,
 } from 'lucide-react'
+import AnomalyFeed from './components/AnomalyFeed'
+import RiskGauge from './components/RiskGauge'
+import TriagePanel from './components/TriagePanel'
 import { analyzeOffer } from './lib/ruleEngine'
-import type { RiskLevel, ScanResult } from './types/scan'
+import { decodeQrFromImageFile, parseQrPayload } from './lib/qrDecoder'
+import { DEMO_PRESETS } from './lib/presets'
+import type {
+  DemoPreset,
+  QrDecodeResult,
+  ScanInput,
+  ScanResult,
+  SignalLayer,
+  ThreatVector,
+} from './types/scan'
 
-const SAMPLE_OFFERS = [
-  {
-    label: 'High-Risk Scam (Deck Sample)',
-    text: `Congratulations! You are shortlisted for a Remote Data Entry Internship at Nexora Demo Pvt Ltd. Stipend ₹40,000/mo.\nConfirm your seat: ₹500 registration fee\nPay within 2 hours or the seat is lost.\nChat only on Telegram: @nexora_demo_hr\nSend your ID and bank details to confirm.\nhr@nexora-demo.example`,
-  },
-  {
-    label: 'Brand Impersonation (TCS)',
-    text: `Dear Student, TCS Hiring Team has shortlisted you for a WFH Internship. Apply via https://bit.ly/tcs-intern-apply and email resumes to tcs.careers.hr@gmail.com. Pay ₹1,200 refundable security deposit today only.`,
-  },
-  {
-    label: 'Safe Google Form (Low Risk)',
-    text: `Hi all, our campus placement cell has shared an internship opening for Summer 2027. Fill out the interest form at https://docs.google.com/forms/d/e/example by Friday 6 PM. No fees required.`,
-  },
+type AppView = 'scanner' | 'anomalies'
+
+const LAYER_ORDER: SignalLayer[] = [
+  'PAYMENT_TRAP',
+  'URGENCY_COERCION',
+  'DOMAIN_IDENTITY',
+  'QUISHING_QR',
 ]
 
-type TriageBranch = 'A' | 'B' | 'C' | null
-
-function RiskGauge({ level }: { level: RiskLevel }) {
-  const angle = level === 'LOW' ? -60 : level === 'MEDIUM' ? 0 : 60
-  return (
-    <svg viewBox="0 0 200 115" className="w-44 h-24 mx-auto">
-      <path d="M 20 100 A 80 80 0 0 1 65 28" fill="none" stroke="#2EE6A6" strokeWidth="14" strokeLinecap="round" />
-      <path d="M 72 25 A 80 80 0 0 1 128 25" fill="none" stroke="#FFB21A" strokeWidth="14" strokeLinecap="round" />
-      <path d="M 135 28 A 80 80 0 0 1 180 100" fill="none" stroke="#FF4A3D" strokeWidth="14" strokeLinecap="round" />
-      <g transform={`rotate(${angle} 100 100)`}>
-        <line x1="100" y1="100" x2="100" y2="34" stroke="#F2F5EE" strokeWidth="4" strokeLinecap="round" />
-      </g>
-      <circle cx="100" cy="100" r="7" fill="#070A08" stroke="#F2F5EE" strokeWidth="3" />
-    </svg>
-  )
+const LAYER_LABELS: Record<SignalLayer, string> = {
+  PAYMENT_TRAP: 'Payment trap',
+  URGENCY_COERCION: 'Urgency & coercion',
+  DOMAIN_IDENTITY: 'Domain & identity',
+  QUISHING_QR: 'QR / quishing',
 }
 
-export default function App() {
-  const [input, setInput] = useState(SAMPLE_OFFERS[0].text)
-  const [result, setResult] = useState<ScanResult | null>(() =>
-    analyzeOffer({
-      offerText: SAMPLE_OFFERS[0].text,
-      senderEmail: '',
-      offerUrl: '',
-      qrPayload: '',
-      vector: 'WHATSAPP_TEXT',
-    }),
+const VECTOR_LABELS: Record<ThreatVector, string> = {
+  WHATSAPP_TEXT: 'Message analysis',
+  QR_QUISHING: 'QR quishing',
+  PHISHING_URL: 'Phishing URL',
+  EMAIL_OFFER: 'Email offer',
+}
+
+function createScanInput(
+  preset: DemoPreset,
+  qrPayload: string = preset.qrPayload,
+): ScanInput {
+  return {
+    offerText: preset.offerText,
+    senderEmail: preset.senderEmail || undefined,
+    offerUrl: preset.offerUrl || undefined,
+    qrPayload: qrPayload || undefined,
+    vector: preset.vector,
+  }
+}
+
+function signalWeightStyle(weight: number): string {
+  if (weight >= 30) return 'border-[#EF4444]/40 bg-[#EF4444]/10 text-[#EF4444]'
+  if (weight >= 18) return 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]'
+  return 'border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]'
+}
+
+function App() {
+  const initialPreset = DEMO_PRESETS[0]
+  const [activeView, setActiveView] = useState<AppView>('scanner')
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [selectedPresetId, setSelectedPresetId] = useState(initialPreset.id)
+  const [offerText, setOfferText] = useState(initialPreset.offerText)
+  const [senderEmail, setSenderEmail] = useState(initialPreset.senderEmail)
+  const [offerUrl, setOfferUrl] = useState(initialPreset.offerUrl)
+  const [vector, setVector] = useState<ThreatVector>(initialPreset.vector)
+  const [qrPayload, setQrPayload] = useState(initialPreset.qrPayload)
+  const [qrResult, setQrResult] = useState<QrDecodeResult | null>(() =>
+    initialPreset.qrPayload ? parseQrPayload(initialPreset.qrPayload) : null,
   )
-  const [showTriage, setShowTriage] = useState(false)
-  const [branch, setBranch] = useState<TriageBranch>(null)
-  const [copied, setCopied] = useState(false)
-  const [reported, setReported] = useState(false)
+  const [result, setResult] = useState<ScanResult>(() =>
+    analyzeOffer(createScanInput(initialPreset)),
+  )
+  const [error, setError] = useState('')
+  const [isScanning, setIsScanning] = useState(false)
+  const [isDragging, setIsDragging] = useState(false)
+  const [isDecoding, setIsDecoding] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const resultsRef = useRef<HTMLElement | null>(null)
+  const scanTimerRef = useRef<number | null>(null)
 
-  const handleScan = () => {
-    if (!input.trim()) return
-    setResult(
-      analyzeOffer({
-        offerText: input,
-        senderEmail: '',
-        offerUrl: '',
-        qrPayload: '',
-        vector: 'WHATSAPP_TEXT',
-      }),
+  useEffect(() => {
+    const elements = document.querySelectorAll<HTMLElement>('[data-reveal]')
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    if (prefersReducedMotion || !('IntersectionObserver' in window)) {
+      elements.forEach((element) => element.classList.add('is-visible'))
+      return
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible')
+            observer.unobserve(entry.target)
+          }
+        })
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -24px 0px' },
     )
-    setShowTriage(false)
-    setBranch(null)
-    setReported(false)
+
+    elements.forEach((element) => observer.observe(element))
+    return () => observer.disconnect()
+  }, [activeView])
+
+  useEffect(
+    () => () => {
+      if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current)
+    },
+    [],
+  )
+
+  const currentScanInput = (payload = qrPayload): ScanInput => ({
+    offerText,
+    senderEmail: senderEmail.trim() || undefined,
+    offerUrl: offerUrl.trim() || undefined,
+    qrPayload: payload.trim() || undefined,
+    vector,
+  })
+
+  const completeScan = (input: ScanInput, scrollToResults = false) => {
+    if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current)
+    const nextResult = analyzeOffer(input)
+    setIsScanning(true)
+    setError('')
+    scanTimerRef.current = window.setTimeout(() => {
+      setResult(nextResult)
+      setIsScanning(false)
+      scanTimerRef.current = null
+      if (scrollToResults && window.innerWidth < 1280) {
+        resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }, 560)
   }
 
-  const handleCopyComplaint = async () => {
-    if (!result) return
-    await navigator.clipboard.writeText(result.complaintDraft)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  const runScan = (payload = qrPayload) => {
+    if (isScanning) return
+    if (!offerText.trim() && !senderEmail.trim() && !offerUrl.trim() && !payload.trim()) {
+      setError('Add an offer message, recruiter email, URL, or QR code before scanning.')
+      return
+    }
+
+    completeScan(currentScanInput(payload), true)
   }
 
-  const levelColor =
-    result?.riskLevel === 'HIGH'
-      ? 'text-[#FF4A3D] border-[#FF4A3D]'
-      : result?.riskLevel === 'MEDIUM'
-      ? 'text-[#FFB21A] border-[#FFB21A]'
-      : 'text-[#2EE6A6] border-[#2EE6A6]'
+  const choosePreset = (preset: DemoPreset) => {
+    setSelectedPresetId(preset.id)
+    setOfferText(preset.offerText)
+    setSenderEmail(preset.senderEmail)
+    setOfferUrl(preset.offerUrl)
+    setVector(preset.vector)
+    setQrPayload(preset.qrPayload)
+    setQrResult(preset.qrPayload ? parseQrPayload(preset.qrPayload) : null)
+    completeScan(createScanInput(preset))
+  }
 
-  const badgeBg =
-    result?.riskLevel === 'HIGH'
-      ? 'bg-[#FF4A3D] text-[#070A08]'
-      : result?.riskLevel === 'MEDIUM'
-      ? 'bg-[#FFB21A] text-[#070A08]'
-      : 'bg-[#2EE6A6] text-[#070A08]'
+  const changeView = (view: AppView) => {
+    setActiveView(view)
+    setMobileNavOpen(false)
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' })
+  }
+
+  const decodeQrFile = async (file?: File) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setError('Choose an image file containing a QR code.')
+      return
+    }
+
+    setIsDecoding(true)
+    setError('')
+    try {
+      const decoded = await decodeQrFromImageFile(file)
+      setQrResult(decoded)
+      setQrPayload(decoded.rawPayload)
+      setSelectedPresetId('')
+      completeScan(currentScanInput(decoded.rawPayload), true)
+    } catch (decodeError) {
+      setError(decodeError instanceof Error ? decodeError.message : 'The QR image could not be decoded.')
+    } finally {
+      setIsDecoding(false)
+    }
+  }
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    void decodeQrFile(event.target.files?.[0])
+    event.target.value = ''
+  }
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setIsDragging(false)
+    void decodeQrFile(event.dataTransfer.files[0])
+  }
+
+  const signalsByLayer = LAYER_ORDER.map((layer) => ({
+    layer,
+    signals: result.signals.filter((signal) => signal.layer === layer),
+  })).filter((group) => group.signals.length > 0)
 
   return (
-    <div className="min-h-screen bg-[#070A08] text-[#F2F5EE] font-sans selection:bg-[#B8FF2C] selection:text-[#070A08]">
-      {/* Top Navbar */}
-      <header className="border-b border-[#1E2A20] px-6 py-4 flex items-center justify-between max-w-6xl mx-auto">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#B8FF2C] text-[#070A08] flex items-center justify-center font-black">
-            <Search className="w-4 h-4 stroke-[3]" />
-          </div>
-          <div>
-            <h1 className="font-black tracking-wider text-lg leading-none">OFFERGUARD</h1>
-            <p className="text-[11px] text-[#9AA696] tracking-widest mt-0.5">RISK SIGNALS, NOT A VERDICT</p>
-          </div>
+    <div className="min-h-screen bg-[#0B0F17] text-slate-100">
+      <header className="sticky top-0 z-30 border-b border-[#263247] bg-[#0B0F17]/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+          <a href="#" className="flex items-center gap-3" aria-label="OfferGuard home">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#B8FF2C] text-[#0B0F17]">
+              <Shield className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span>
+              <span className="block text-lg font-bold tracking-wide text-white">OfferGuard</span>
+              <span className="block text-xs text-slate-400">Before you pay, check the offer.</span>
+            </span>
+          </a>
+
+          <button
+            type="button"
+            aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileNavOpen}
+            aria-controls="main-navigation"
+            onClick={() => setMobileNavOpen((open) => !open)}
+            className="rounded-lg border border-[#344156] p-2 text-slate-200 transition hover:border-[#B8FF2C]/50 md:hidden"
+          >
+            {mobileNavOpen ? (
+              <X className="h-5 w-5" aria-hidden="true" />
+            ) : (
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            )}
+          </button>
+
+          <nav
+            id="main-navigation"
+            className={`${mobileNavOpen ? 'flex' : 'hidden'} w-full flex-col items-stretch gap-2 md:flex md:w-auto md:flex-row md:items-center`}
+            aria-label="Main navigation"
+          >
+            <button
+              type="button"
+              onClick={() => changeView('scanner')}
+              aria-pressed={activeView === 'scanner'}
+              className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
+                activeView === 'scanner'
+                  ? 'bg-[#B8FF2C] text-[#0B0F17]'
+                  : 'text-slate-300 hover:bg-[#131B2B] hover:text-white'
+              }`}
+            >
+              Offer &amp; QR Scanner
+            </button>
+            <button
+              type="button"
+              onClick={() => changeView('anomalies')}
+              aria-pressed={activeView === 'anomalies'}
+              className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
+                activeView === 'anomalies'
+                  ? 'bg-[#B8FF2C] text-[#0B0F17]'
+                  : 'text-slate-300 hover:bg-[#131B2B] hover:text-white'
+              }`}
+            >
+              Campus Anomaly Log
+            </button>
+            <span className="rounded-full border border-[#344156] px-3 py-1.5 text-[10px] font-medium text-slate-300">
+              Risk signals, not a verdict
+            </span>
+            <span className="rounded-full border border-[#10B981]/30 bg-[#10B981]/5 px-3 py-1.5 text-[10px] font-medium text-[#10B981]">
+              Local scan · no upload
+            </span>
+          </nav>
         </div>
-        <span className="text-xs font-mono px-3 py-1 rounded-full border border-[#2D3B2F] text-[#B8FF2C]">
-          TRACK // FIREWALL ZERO
-        </span>
       </header>
 
-      <main className="max-w-6xl mx-auto px-6 py-8 grid lg:grid-cols-12 gap-6">
-        {/* Left Column: Input + Quick Samples */}
-        <section className="lg:col-span-6 flex flex-col gap-4">
-          <div className="bg-[#101711] border border-[#2A362C] rounded-xl p-5">
-            <label className="block text-xs font-mono tracking-widest text-[#B8FF2C] mb-2">
-              PASTE OFFER MESSAGE OR LINK
-            </label>
-            <textarea
-              rows={8}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Paste a WhatsApp/Telegram internship message, email, or link..."
-              className="w-full bg-[#070A08] border border-[#2D3B2F] focus:border-[#B8FF2C] outline-none rounded-lg p-3.5 text-sm text-[#F2F5EE] placeholder-[#6B7A6D] resize-none"
-            />
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs text-[#9AA696]">
-                Privacy-first: raw offer text is discarded by default.
-              </span>
-              <button
-                onClick={handleScan}
-                className="bg-[#B8FF2C] hover:bg-[#c8ff5a] text-[#070A08] font-bold text-sm px-6 py-2.5 rounded-full flex items-center gap-2 transition cursor-pointer"
-              >
-                <Search className="w-4 h-4 stroke-[2.5]" />
-                SCAN OFFER
-              </button>
-            </div>
+      {activeView === 'anomalies' ? (
+        <div key="anomalies" className="page-enter">
+          <AnomalyFeed />
+        </div>
+      ) : (
+        <main key="scanner" className="page-enter mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+          <div data-reveal className="mb-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#B8FF2C]">
+              INCURSION 2027 · Track Firewall Zero
+            </p>
+            <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">Offer &amp; QR Scanner</h1>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
+              Check suspicious internship offers, recruiter details, links, and QR payment requests using
+              explainable local rules. A flagged signal is a reason to verify, not a verdict.
+            </p>
           </div>
 
-          {/* 1-Click Demo Presets */}
-          <div className="bg-[#101711] border border-[#2A362C] rounded-xl p-4">
-            <p className="text-xs font-mono text-[#9AA696] tracking-wider mb-2.5">TRY DEMO SAMPLES</p>
+          <section data-reveal aria-label="Demo presets" className="mb-5">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Sample scenarios · illustrative only</p>
             <div className="flex flex-wrap gap-2">
-              {SAMPLE_OFFERS.map((sample) => (
+              {DEMO_PRESETS.map((preset) => (
                 <button
-                  key={sample.label}
-                  onClick={() => {
-                    setInput(sample.text)
-                    setResult(
-                      analyzeOffer({
-                        offerText: sample.text,
-                        senderEmail: '',
-                        offerUrl: '',
-                        qrPayload: '',
-                        vector: 'WHATSAPP_TEXT',
-                      }),
-                    )
-                    setShowTriage(false)
-                    setBranch(null)
-                  }}
-                  className="text-xs px-3 py-1.5 rounded-lg bg-[#162018] hover:bg-[#1E2C21] border border-[#2D3B2F] text-[#E6ECE0] transition cursor-pointer"
-                >
-                  {sample.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Right Column: Result Gauge + Matched Signals */}
-        <section className="lg:col-span-6 flex flex-col gap-4">
-          {result && (
-            <div className="bg-[#101711] border border-[#2A362C] rounded-xl p-5">
-              <div className="flex flex-col sm:flex-row items-center gap-6 pb-5 border-b border-[#1E2A20]">
-                <RiskGauge level={result.riskLevel} />
-                <div className="text-center sm:text-left">
-                  <span className={`inline-block text-xs font-mono font-bold px-3 py-1 rounded-full ${badgeBg}`}>
-                    {result.signals.length} SIGNAL{result.signals.length === 1 ? '' : 'S'} MATCHED
-                  </span>
-                  <h2 className={`text-3xl font-black mt-2 ${levelColor.split(' ')[0]}`}>
-                    RESULT: {result.riskLevel}
-                  </h2>
-                  <p className="text-xs text-[#9AA696] mt-1">
-                    Deterministic rules only · Zero LLM hallucination
-                  </p>
-                </div>
-              </div>
-
-              {/* Matched Signals */}
-              <div className="mt-4 space-y-2.5">
-                {result.signals.length === 0 ? (
-                  <div className="flex items-center gap-3 p-3.5 rounded-lg bg-[#0B140E] border border-[#2EE6A6]/40 text-[#2EE6A6] text-sm">
-                    <ShieldCheck className="w-5 h-5 shrink-0" />
-                    No common scam signals matched. Still verify the recruiter via their official career portal.
-                  </div>
-                ) : (
-                  result.signals.map((sig, idx) => (
-                    <div
-                      key={sig.id}
-                      className="p-3 rounded-lg bg-[#0A0F0B] border-l-4 border-[#FF4A3D] border border-[#2A1D1D]"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-[#F2F5EE]">
-                          {idx + 1} · {sig.title}
-                        </span>
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#1B241D] text-[#B8FF2C]">
-                          {sig.layer}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#9AA696] mt-1">{sig.detail}</p>
-                      {sig.evidence && (
-                        <span className="inline-block mt-1.5 text-xs font-mono px-2 py-0.5 rounded bg-[#3B1818] text-[#FF8A80]">
-                          Matched: “{sig.evidence}”
-                        </span>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* Action CTAs matching Slide 4 */}
-              <div className="mt-5 flex flex-wrap gap-2.5">
-                {result.riskLevel !== 'LOW' && (
-                  <button
-                    onClick={() => setShowTriage(true)}
-                    className="flex-1 bg-[#FF4A3D] hover:bg-[#ff6257] text-[#070A08] font-bold text-xs py-2.5 px-4 rounded-full flex items-center justify-center gap-1.5 transition cursor-pointer"
-                  >
-                    TRIAGE NEXT STEPS <ArrowRight className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  onClick={() => setReported(true)}
-                  className="flex-1 border border-[#F2F5EE]/40 hover:border-[#B8FF2C] text-[#F2F5EE] font-bold text-xs py-2.5 px-4 rounded-full flex items-center justify-center gap-1.5 transition cursor-pointer"
-                >
-                  <Flag className="w-3.5 h-3.5" />
-                  {reported ? 'QUEUED FOR CAMPUS MOD' : 'REPORT TO CAMPUS'}
-                </button>
-                <button
-                  onClick={handleCopyComplaint}
-                  className="bg-[#B8FF2C] hover:bg-[#c8ff5a] text-[#070A08] font-bold text-xs py-2.5 px-4 rounded-full flex items-center justify-center gap-1.5 transition cursor-pointer"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'COPIED' : 'COPY SUMMARY'}
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Full-Width 3-Branch Triage Flow (Slide 6) */}
-        {showTriage && (
-          <section className="lg:col-span-12 bg-[#101711] border border-[#FF4A3D]/60 rounded-xl p-6">
-            <div className="flex items-center gap-2 text-[#FF4A3D] mb-4">
-              <ShieldAlert className="w-5 h-5" />
-              <h3 className="font-black tracking-wide text-lg">HIGH RISK? START WITH WHAT HAPPENED SO FAR.</h3>
-            </div>
-            <div className="grid md:grid-cols-3 gap-4">
-              {[
-                {
-                  id: 'A' as const,
-                  title: 'MONEY SENT',
-                  accent: 'border-[#FF4A3D] text-[#FF4A3D]',
-                  steps: [
-                    'Call 1930 immediately',
-                    'Alert your bank / UPI app',
-                    'Save chat & payment proof',
-                    'File on cybercrime.gov.in',
-                  ],
-                },
-                {
-                  id: 'B' as const,
-                  title: 'DETAILS EXPOSED',
-                  accent: 'border-[#FFB21A] text-[#FFB21A]',
-                  steps: [
-                    'Reset & lock exposed accounts',
-                    'Notify bank or college IT',
-                    'Log report on cybercrime portal',
-                  ],
-                },
-                {
-                  id: 'C' as const,
-                  title: 'NOTHING SHARED',
-                  accent: 'border-[#2EE6A6] text-[#2EE6A6]',
-                  steps: [
-                    'Block sender & keep chat',
-                    'Warn campus via OfferGuard',
-                    'Report on portal (optional)',
-                  ],
-                },
-              ].map((card) => (
-                <div
-                  key={card.id}
-                  onClick={() => setBranch(card.id)}
-                  className={`p-4 rounded-xl bg-[#0A0F0B] border cursor-pointer transition ${
-                    branch === card.id ? card.accent : 'border-[#2A362C] hover:border-[#4A5E4D]'
+                  key={preset.id}
+                  type="button"
+                  onClick={() => choosePreset(preset)}
+                  aria-pressed={selectedPresetId === preset.id}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                    selectedPresetId === preset.id
+                      ? 'border-[#B8FF2C]/60 bg-[#B8FF2C]/10 text-[#B8FF2C]'
+                      : 'border-[#263247] bg-[#131B2B] text-slate-300 hover:border-slate-500'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <span className={`font-black text-sm px-2.5 py-0.5 rounded bg-[#162018] ${card.accent}`}>
-                      {card.id}
-                    </span>
-                    <span className={`font-mono text-xs font-bold ${card.accent.split(' ')[1]}`}>
-                      {card.title}
-                    </span>
-                  </div>
-                  <ol className="space-y-2 text-sm text-[#E6ECE0] list-decimal list-inside">
-                    {card.steps.map((s) => (
-                      <li key={s}>{s}</li>
-                    ))}
-                  </ol>
-                  {card.id === 'A' && (
-                    <div className="mt-4 pt-3 border-t border-[#1E2A20] flex gap-2">
-                      <a
-                        href="tel:1930"
-                        className="text-xs font-bold bg-[#FF4A3D] text-[#070A08] px-3 py-1.5 rounded-lg flex items-center gap-1"
-                      >
-                        <PhoneCall className="w-3.5 h-3.5" /> Call 1930
-                      </a>
-                      <a
-                        href="https://cybercrime.gov.in"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs font-bold border border-[#2D3B2F] text-[#F2F5EE] px-3 py-1.5 rounded-lg flex items-center gap-1"
-                      >
-                        Portal <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    </div>
-                  )}
-                </div>
+                  <span className="block font-semibold">{preset.label}</span>
+                  <span
+                    className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                      preset.badge === 'HIGH'
+                        ? 'bg-[#EF4444]/10 text-[#EF4444]'
+                        : preset.badge === 'MEDIUM'
+                          ? 'bg-[#F59E0B]/10 text-[#F59E0B]'
+                          : 'bg-[#10B981]/10 text-[#10B981]'
+                    }`}
+                  >
+                    {preset.badge} RISK
+                  </span>
+                </button>
               ))}
             </div>
           </section>
-        )}
-      </main>
+
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]">
+            <section data-reveal className="interactive-card rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
+              <div className="flex items-center gap-2">
+                <FileText className="h-4 w-4 text-[#B8FF2C]" aria-hidden="true" />
+                <h2 className="font-semibold text-white">Offer details</h2>
+              </div>
+
+              <label htmlFor="offer-text" className="mt-5 block text-xs font-medium text-slate-300">
+                Offer message
+              </label>
+              <textarea
+                id="offer-text"
+                value={offerText}
+                onChange={(event) => {
+                  setOfferText(event.target.value)
+                  setSelectedPresetId('')
+                }}
+                rows={7}
+                placeholder="Paste the offer message or suspicious chat text..."
+                className="mt-2 w-full resize-y rounded-xl border border-[#344156] bg-[#0B0F17] px-3 py-3 text-sm leading-6 text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-[#B8FF2C]/70"
+              />
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="recruiter-email" className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                    <Mail className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                    Recruiter email
+                  </label>
+                  <input
+                    id="recruiter-email"
+                    type="email"
+                    value={senderEmail}
+                    onChange={(event) => {
+                      setSenderEmail(event.target.value)
+                      setSelectedPresetId('')
+                    }}
+                    placeholder="name@company.com"
+                    className="mt-2 w-full rounded-xl border border-[#344156] bg-[#0B0F17] px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#B8FF2C]/70"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="offer-url" className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                    <Link2 className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                    Offer URL
+                  </label>
+                  <input
+                    id="offer-url"
+                    type="text"
+                    value={offerUrl}
+                    onChange={(event) => {
+                      setOfferUrl(event.target.value)
+                      setSelectedPresetId('')
+                    }}
+                    placeholder="https://careers.example.com"
+                    className="mt-2 w-full rounded-xl border border-[#344156] bg-[#0B0F17] px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#B8FF2C]/70"
+                  />
+                </div>
+              </div>
+
+              <div
+                onDragEnter={(event) => {
+                  event.preventDefault()
+                  setIsDragging(true)
+                }}
+                onDragOver={(event) => event.preventDefault()}
+                onDragLeave={(event) => {
+                  const nextTarget = event.relatedTarget
+                  if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+                    setIsDragging(false)
+                  }
+                }}
+                onDrop={handleDrop}
+                className={`mt-5 rounded-xl border border-dashed p-4 transition ${
+                  isDragging
+                    ? 'border-[#B8FF2C] bg-[#B8FF2C]/5'
+                    : 'border-[#46556B] bg-[#0B0F17]'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <span className="rounded-lg bg-[#B8FF2C]/10 p-2 text-[#B8FF2C]">
+                    <QrCode className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-medium text-white">QR code image</h3>
+                    <p className="mt-1 text-xs leading-5 text-slate-400">
+                      Drop an image here or choose a PNG/JPG to decode its payment or URL payload locally.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={isDecoding}
+                        className="inline-flex items-center gap-2 rounded-lg border border-[#344156] px-3 py-2 text-xs font-semibold text-slate-200 hover:border-[#B8FF2C]/60 disabled:cursor-wait disabled:opacity-60"
+                      >
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isDecoding ? 'Decoding…' : 'Choose image'}
+                      </button>
+                      {qrResult && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQrResult(null)
+                            setQrPayload('')
+                            setSelectedPresetId('')
+                            completeScan(currentScanInput(''), true)
+                          }}
+                          className="inline-flex items-center gap-2 rounded-lg border border-[#344156] px-3 py-2 text-xs text-slate-300 hover:border-slate-500"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          Remove QR
+                        </button>
+                      )}
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFileChange}
+                        className="sr-only"
+                        aria-label="Choose QR code image"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {qrResult && (
+                  <div className="mt-4 rounded-lg border border-[#263247] bg-[#131B2B] p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-[#10B981]" aria-hidden="true" />
+                      <span className="text-xs font-semibold text-[#10B981]">QR decoded</span>
+                      <span className="rounded-full border border-[#344156] px-2 py-0.5 text-[10px] text-slate-300">
+                        {qrResult.isUpiIntent ? 'UPI payment intent' : 'URL / text payload'}
+                      </span>
+                    </div>
+                    <p className="mt-2 break-all font-mono text-xs leading-5 text-slate-200">
+                      {qrResult.rawPayload}
+                    </p>
+                    {(qrResult.upiVpa || qrResult.upiPayee || qrResult.upiAmount) && (
+                      <p className="mt-2 text-xs text-slate-400">
+                        {qrResult.upiPayee && <span>Payee: {qrResult.upiPayee} · </span>}
+                        {qrResult.upiVpa && <span>UPI: {qrResult.upiVpa} · </span>}
+                        {qrResult.upiAmount && <span>Amount: ₹{qrResult.upiAmount}</span>}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {error && (
+                <p role="alert" className="mt-3 rounded-lg border border-[#EF4444]/30 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5]">
+                  {error}
+                </p>
+              )}
+
+              <div className="mt-5 flex flex-col justify-between gap-3 border-t border-[#263247] pt-4 sm:flex-row sm:items-center">
+                <p className="max-w-md text-xs leading-5 text-slate-400">
+                  This build scans locally in your browser. It does not upload or persist the offer.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => runScan()}
+                  disabled={isScanning}
+                  aria-busy={isScanning}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#B8FF2C] px-5 py-3 text-sm font-bold text-[#0B0F17] transition hover:bg-[#c7ff59] disabled:cursor-wait disabled:opacity-75"
+                >
+                  {isScanning ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {isScanning ? 'Analyzing signals…' : 'Run threat scan'}
+                  {!isScanning && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              </div>
+            </section>
+
+            <section ref={resultsRef} className="scroll-mt-24 space-y-5" aria-label="Scan results">
+              {isScanning && (
+                <div role="status" className="rounded-xl border border-[#B8FF2C]/30 bg-[#131B2B] p-3">
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#B8FF2C]">
+                    <span className="scan-status-dot h-2 w-2 rounded-full bg-[#B8FF2C]" />
+                    Checking message, link, sender, and QR signals locally…
+                  </div>
+                  <div className="scan-progress mt-3 h-1 rounded-full bg-[#263247]" />
+                </div>
+              )}
+
+              <div key={result.scannedAt} className="result-enter space-y-5">
+                <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
+
+              <div className="interactive-card rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-semibold text-white">Explainable matched signals</h2>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {VECTOR_LABELS[result.vector]} · {result.signals.length} signal{result.signals.length === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-[#344156] px-2.5 py-1 text-[10px] text-slate-400">
+                    {new Date(result.scannedAt).toLocaleTimeString()}
+                  </span>
+                </div>
+
+                {signalsByLayer.length === 0 ? (
+                  <div className="mt-4 rounded-xl border border-[#10B981]/30 bg-[#10B981]/5 p-4">
+                    <p className="text-sm font-medium text-[#10B981]">No common scam signals matched</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-400">
+                      This is not proof that the offer is safe. Verify the recruiter using an official channel.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 space-y-4">
+                    {signalsByLayer.map(({ layer, signals }) => (
+                      <div key={layer}>
+                        <div className="mb-2 flex items-center gap-2">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#B8FF2C]" />
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                            {LAYER_LABELS[layer]}
+                          </h3>
+                        </div>
+                        <div className="space-y-2">
+                          {signals.map((signal) => (
+                            <article key={signal.id} className="rounded-xl border border-[#263247] bg-[#0B0F17] p-3">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <h4 className="text-sm font-medium leading-5 text-white">{signal.title}</h4>
+                                <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${signalWeightStyle(signal.weight)}`}>
+                                  +{signal.weight} weight
+                                </span>
+                              </div>
+                              <p className="mt-1.5 text-xs leading-5 text-slate-400">{signal.detail}</p>
+                              {signal.evidence && (
+                                <p className="mt-2 break-all rounded-lg border border-[#344156] bg-[#131B2B] px-2.5 py-2 font-mono text-[11px] text-slate-300">
+                                  Evidence: {signal.evidence}
+                                </p>
+                              )}
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {(result.extractedUrls.length > 0 || result.extractedUpiIds.length > 0) && (
+                  <div className="mt-4 border-t border-[#263247] pt-3">
+                    {result.extractedUrls.length > 0 && (
+                      <p className="break-all text-xs leading-5 text-slate-400">
+                        URLs detected: <span className="text-slate-200">{result.extractedUrls.join(', ')}</span>
+                      </p>
+                    )}
+                    {result.extractedUpiIds.length > 0 && (
+                      <p className="mt-1 break-all text-xs leading-5 text-slate-400">
+                        UPI IDs detected: <span className="text-slate-200">{result.extractedUpiIds.join(', ')}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <TriagePanel complaintDraft={result.complaintDraft} />
+              </div>
+            </section>
+          </div>
+
+          <footer data-reveal className="mt-8 border-t border-[#263247] pt-4 text-center text-xs leading-5 text-slate-500">
+            OfferGuard provides risk signals, not a verdict. Community reporting and keyed-HMAC matching are not
+            connected in this build. Verify independently before acting.
+          </footer>
+        </main>
+      )}
     </div>
   )
 }
+
+export default App
