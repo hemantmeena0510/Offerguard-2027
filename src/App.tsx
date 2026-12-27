@@ -303,7 +303,7 @@ function App() {
       if (scrollToResults && window.innerWidth < 1280) {
         resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
-    }, 560)
+    }, 250)
   }
 
   const runScan = (payload = qrPayload) => {
