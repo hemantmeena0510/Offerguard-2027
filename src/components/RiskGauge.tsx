@@ -68,14 +68,17 @@ export default function RiskGauge({ score, riskLevel, fingerprint }: RiskGaugePr
           <text x="174" y="118" fill="#94A3B8" fontSize="9">100</text>
         </svg>
         <div className="absolute inset-x-0 bottom-1 text-center">
-          <span className="text-3xl font-bold tabular-nums text-white">{normalizedScore}</span>
+          <span className="text-3xl font-bold tabular-nums text-white transition-colors duration-300">{normalizedScore}</span>
           <span className="ml-1 text-xs text-slate-400">/ 100</span>
         </div>
       </div>
 
       <div className="mt-3 rounded-lg border border-[#263247] bg-[#0B0F17] px-3 py-2">
-        <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Scan fingerprint</p>
+        <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Local scan fingerprint</p>
         <p className="mt-1 break-all font-mono text-xs text-[#B8FF2C]">{fingerprint}</p>
+        <p className="mt-1 text-[10px] leading-4 text-slate-500">
+          A local correlation ID, not a keyed HMAC or a community report.
+        </p>
       </div>
     </section>
   )

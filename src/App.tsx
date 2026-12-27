@@ -1,11 +1,13 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent } from 'react'
 import {
   ArrowRight,
   CheckCircle2,
   FileText,
+  LoaderCircle,
   Link2,
   Mail,
+  Menu,
   QrCode,
   Search,
   Shield,
@@ -72,6 +74,7 @@ function signalWeightStyle(weight: number): string {
 function App() {
   const initialPreset = DEMO_PRESETS[0]
   const [activeView, setActiveView] = useState<AppView>('scanner')
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [selectedPresetId, setSelectedPresetId] = useState(initialPreset.id)
   const [offerText, setOfferText] = useState(initialPreset.offerText)
   const [senderEmail, setSenderEmail] = useState(initialPreset.senderEmail)
@@ -85,9 +88,44 @@ function App() {
     analyzeOffer(createScanInput(initialPreset)),
   )
   const [error, setError] = useState('')
+  const [isScanning, setIsScanning] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [isDecoding, setIsDecoding] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const resultsRef = useRef<HTMLElement | null>(null)
+  const scanTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    const elements = document.querySelectorAll<HTMLElement>('[data-reveal]')
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    if (prefersReducedMotion || !('IntersectionObserver' in window)) {
+      elements.forEach((element) => element.classList.add('is-visible'))
+      return
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible')
+            observer.unobserve(entry.target)
+          }
+        })
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -24px 0px' },
+    )
+
+    elements.forEach((element) => observer.observe(element))
+    return () => observer.disconnect()
+  }, [activeView])
+
+  useEffect(
+    () => () => {
+      if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current)
+    },
+    [],
+  )
 
   const currentScanInput = (payload = qrPayload): ScanInput => ({
     offerText,
@@ -97,14 +135,29 @@ function App() {
     vector,
   })
 
+  const completeScan = (input: ScanInput, scrollToResults = false) => {
+    if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current)
+    const nextResult = analyzeOffer(input)
+    setIsScanning(true)
+    setError('')
+    scanTimerRef.current = window.setTimeout(() => {
+      setResult(nextResult)
+      setIsScanning(false)
+      scanTimerRef.current = null
+      if (scrollToResults && window.innerWidth < 1280) {
+        resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }, 560)
+  }
+
   const runScan = (payload = qrPayload) => {
+    if (isScanning) return
     if (!offerText.trim() && !senderEmail.trim() && !offerUrl.trim() && !payload.trim()) {
       setError('Add an offer message, recruiter email, URL, or QR code before scanning.')
       return
     }
 
-    setResult(analyzeOffer(currentScanInput(payload)))
-    setError('')
+    completeScan(currentScanInput(payload), true)
   }
 
   const choosePreset = (preset: DemoPreset) => {
@@ -115,8 +168,13 @@ function App() {
     setVector(preset.vector)
     setQrPayload(preset.qrPayload)
     setQrResult(preset.qrPayload ? parseQrPayload(preset.qrPayload) : null)
-    setResult(analyzeOffer(createScanInput(preset)))
-    setError('')
+    completeScan(createScanInput(preset))
+  }
+
+  const changeView = (view: AppView) => {
+    setActiveView(view)
+    setMobileNavOpen(false)
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' })
   }
 
   const decodeQrFile = async (file?: File) => {
@@ -133,7 +191,7 @@ function App() {
       setQrResult(decoded)
       setQrPayload(decoded.rawPayload)
       setSelectedPresetId('')
-      runScan(decoded.rawPayload)
+      completeScan(currentScanInput(decoded.rawPayload), true)
     } catch (decodeError) {
       setError(decodeError instanceof Error ? decodeError.message : 'The QR image could not be decoded.')
     } finally {
@@ -159,8 +217,8 @@ function App() {
 
   return (
     <div className="min-h-screen bg-[#0B0F17] text-slate-100">
-      <header className="border-b border-[#263247] bg-[#0B0F17]/95">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+      <header className="sticky top-0 z-30 border-b border-[#263247] bg-[#0B0F17]/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
           <a href="#" className="flex items-center gap-3" aria-label="OfferGuard home">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#B8FF2C] text-[#0B0F17]">
               <Shield className="h-5 w-5" aria-hidden="true" />
@@ -171,11 +229,30 @@ function App() {
             </span>
           </a>
 
-          <nav className="flex flex-wrap items-center gap-2" aria-label="Main navigation">
+          <button
+            type="button"
+            aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileNavOpen}
+            aria-controls="main-navigation"
+            onClick={() => setMobileNavOpen((open) => !open)}
+            className="rounded-lg border border-[#344156] p-2 text-slate-200 transition hover:border-[#B8FF2C]/50 md:hidden"
+          >
+            {mobileNavOpen ? (
+              <X className="h-5 w-5" aria-hidden="true" />
+            ) : (
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            )}
+          </button>
+
+          <nav
+            id="main-navigation"
+            className={`${mobileNavOpen ? 'flex' : 'hidden'} w-full flex-col items-stretch gap-2 md:flex md:w-auto md:flex-row md:items-center`}
+            aria-label="Main navigation"
+          >
             <button
               type="button"
-              onClick={() => setActiveView('scanner')}
-              aria-current={activeView === 'scanner' ? 'page' : undefined}
+              onClick={() => changeView('scanner')}
+              aria-pressed={activeView === 'scanner'}
               className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
                 activeView === 'scanner'
                   ? 'bg-[#B8FF2C] text-[#0B0F17]'
@@ -186,8 +263,8 @@ function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('anomalies')}
-              aria-current={activeView === 'anomalies' ? 'page' : undefined}
+              onClick={() => changeView('anomalies')}
+              aria-pressed={activeView === 'anomalies'}
               className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
                 activeView === 'anomalies'
                   ? 'bg-[#B8FF2C] text-[#0B0F17]'
@@ -197,29 +274,34 @@ function App() {
               Campus Anomaly Log
             </button>
             <span className="rounded-full border border-[#344156] px-3 py-1.5 text-[10px] font-medium text-slate-300">
-              Risk signals, not a verdict · Raw text never stored
+              Risk signals, not a verdict
+            </span>
+            <span className="rounded-full border border-[#10B981]/30 bg-[#10B981]/5 px-3 py-1.5 text-[10px] font-medium text-[#10B981]">
+              Local scan · no upload
             </span>
           </nav>
         </div>
       </header>
 
       {activeView === 'anomalies' ? (
-        <AnomalyFeed />
+        <div key="anomalies" className="page-enter">
+          <AnomalyFeed />
+        </div>
       ) : (
-        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mb-6">
+        <main key="scanner" className="page-enter mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+          <div data-reveal className="mb-6">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#B8FF2C]">
               INCURSION 2027 · Track Firewall Zero
             </p>
             <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">Offer &amp; QR Scanner</h1>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
               Check suspicious internship offers, recruiter details, links, and QR payment requests using
-              explainable local rules.
+              explainable local rules. A flagged signal is a reason to verify, not a verdict.
             </p>
           </div>
 
-          <section aria-label="Demo presets" className="mb-5">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Try a demo scenario</p>
+          <section data-reveal aria-label="Demo presets" className="mb-5">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Sample scenarios · illustrative only</p>
             <div className="flex flex-wrap gap-2">
               {DEMO_PRESETS.map((preset) => (
                 <button
@@ -251,7 +333,7 @@ function App() {
           </section>
 
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]">
-            <section className="rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
+            <section data-reveal className="interactive-card rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-[#B8FF2C]" aria-hidden="true" />
                 <h2 className="font-semibold text-white">Offer details</h2>
@@ -316,7 +398,8 @@ function App() {
                 }}
                 onDragOver={(event) => event.preventDefault()}
                 onDragLeave={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  const nextTarget = event.relatedTarget
+                  if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
                     setIsDragging(false)
                   }
                 }}
@@ -353,6 +436,7 @@ function App() {
                             setQrResult(null)
                             setQrPayload('')
                             setSelectedPresetId('')
+                            completeScan(currentScanInput(''), true)
                           }}
                           className="inline-flex items-center gap-2 rounded-lg border border-[#344156] px-3 py-2 text-xs text-slate-300 hover:border-slate-500"
                         >
@@ -402,25 +486,42 @@ function App() {
               )}
 
               <div className="mt-5 flex flex-col justify-between gap-3 border-t border-[#263247] pt-4 sm:flex-row sm:items-center">
-                <p className="text-xs leading-5 text-slate-400">
-                  Local, deterministic scan · Raw text is not uploaded or stored.
+                <p className="max-w-md text-xs leading-5 text-slate-400">
+                  This build scans locally in your browser. It does not upload or persist the offer.
                 </p>
                 <button
                   type="button"
                   onClick={() => runScan()}
-                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#B8FF2C] px-5 py-3 text-sm font-bold text-[#0B0F17] transition hover:bg-[#c7ff59]"
+                  disabled={isScanning}
+                  aria-busy={isScanning}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#B8FF2C] px-5 py-3 text-sm font-bold text-[#0B0F17] transition hover:bg-[#c7ff59] disabled:cursor-wait disabled:opacity-75"
                 >
-                  <Search className="h-4 w-4" aria-hidden="true" />
-                  Run threat scan
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  {isScanning ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {isScanning ? 'Analyzing signals…' : 'Run threat scan'}
+                  {!isScanning && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
                 </button>
               </div>
             </section>
 
-            <section className="space-y-5" aria-label="Scan results">
-              <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
+            <section ref={resultsRef} className="scroll-mt-24 space-y-5" aria-label="Scan results">
+              {isScanning && (
+                <div role="status" className="rounded-xl border border-[#B8FF2C]/30 bg-[#131B2B] p-3">
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#B8FF2C]">
+                    <span className="scan-status-dot h-2 w-2 rounded-full bg-[#B8FF2C]" />
+                    Checking message, link, sender, and QR signals locally…
+                  </div>
+                  <div className="scan-progress mt-3 h-1 rounded-full bg-[#263247]" />
+                </div>
+              )}
 
-              <div className="rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
+              <div key={result.scannedAt} className="result-enter space-y-5">
+                <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
+
+              <div className="interactive-card rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h2 className="font-semibold text-white">Explainable matched signals</h2>
@@ -490,11 +591,13 @@ function App() {
               </div>
 
               <TriagePanel complaintDraft={result.complaintDraft} />
+              </div>
             </section>
           </div>
 
-          <footer className="mt-8 border-t border-[#263247] pt-4 text-center text-xs text-slate-500">
-            OfferGuard provides risk signals, not a verdict. Always verify independently before acting.
+          <footer data-reveal className="mt-8 border-t border-[#263247] pt-4 text-center text-xs leading-5 text-slate-500">
+            OfferGuard provides risk signals, not a verdict. Community reporting and keyed-HMAC matching are not
+            connected in this build. Verify independently before acting.
           </footer>
         </main>
       )}
