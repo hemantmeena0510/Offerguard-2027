@@ -1,9 +1,17 @@
 import { useState } from 'react'
-import { Activity, Filter, ShieldAlert } from 'lucide-react'
-import { SEED_ANOMALY_LOGS } from '../lib/presets'
+import { Activity, Filter, LoaderCircle, RefreshCw, ShieldAlert } from 'lucide-react'
 import type { AnomalyLogEntry, ThreatVector } from '../types/scan'
 
 type VectorFilter = 'ALL' | ThreatVector
+type AnomalySource = 'loading' | 'live' | 'local' | 'error'
+
+interface AnomalyFeedProps {
+  logs: AnomalyLogEntry[]
+  isLoading: boolean
+  error: string
+  source: AnomalySource
+  onRefresh: () => void
+}
 
 const FILTERS: Array<{ value: VectorFilter; label: string }> = [
   { value: 'ALL', label: 'All vectors' },
@@ -40,9 +48,27 @@ function RiskBadge({ riskLevel }: { riskLevel: AnomalyLogEntry['riskLevel'] }) {
   )
 }
 
-export default function AnomalyFeed({ logs = SEED_ANOMALY_LOGS }: { logs?: AnomalyLogEntry[] }) {
+export default function AnomalyFeed({
+  logs,
+  isLoading,
+  error,
+  source,
+  onRefresh,
+}: AnomalyFeedProps) {
   const [filter, setFilter] = useState<VectorFilter>('ALL')
   const visibleLogs = filter === 'ALL' ? logs : logs.filter((entry) => entry.vector === filter)
+  const sourceLabel: Record<AnomalySource, string> = {
+    loading: 'Loading campus signals',
+    live: 'Supabase · live campus aggregates',
+    local: 'Local demo data · no database sync',
+    error: 'Live campus data unavailable',
+  }
+  const sourceStyle =
+    source === 'live'
+      ? 'border-[#10B981]/30 bg-[#10B981]/5 text-[#10B981]'
+      : source === 'error'
+        ? 'border-[#EF4444]/30 bg-[#EF4444]/5 text-[#FCA5A5]'
+        : 'border-[#F59E0B]/30 bg-[#F59E0B]/5 text-[#F59E0B]'
 
   return (
     <section className="page-enter mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
@@ -54,23 +80,44 @@ export default function AnomalyFeed({ logs = SEED_ANOMALY_LOGS }: { logs?: Anoma
           </div>
           <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">Campus Threat &amp; Log Anomalies</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-            Illustrative entries show how repeated scam fingerprints, hit counts, and report statuses could
-            appear when a community backend is connected.
+            Review anonymous scan fingerprints and aggregate campus hit counts. Records contain no offer text.
           </p>
         </div>
-        <div className="flex items-center gap-2 rounded-full border border-[#F59E0B]/30 bg-[#F59E0B]/5 px-3 py-2 text-xs text-[#F59E0B]">
-          <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
-          Sample data · backend not connected
+        <div className="flex items-center gap-2">
+          <div className={`flex items-center gap-2 rounded-full border px-3 py-2 text-xs ${sourceStyle}`}>
+            {isLoading ? (
+              <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <span className="h-2 w-2 rounded-full bg-current" />
+            )}
+            {sourceLabel[source]}
+          </div>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={isLoading}
+            aria-label="Refresh campus anomaly logs"
+            className="rounded-lg border border-[#344156] p-2 text-slate-300 transition hover:border-[#B8FF2C]/50 hover:text-[#B8FF2C] disabled:cursor-wait disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>
         </div>
       </div>
 
       <div data-reveal className="mt-6 rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
         <div className="mb-5 flex items-start gap-3 rounded-xl border border-[#344156] bg-[#0B0F17] p-3">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-          <p className="text-xs leading-5 text-slate-400">
-            These illustrative records demonstrate the campus log layout. Live, moderator-approved reports and
-            keyed-HMAC matching are pending backend integration; these entries are not community reports.
-          </p>
+          <div className="text-xs leading-5 text-slate-400">
+            {source === 'live' && (
+              <p>Live records contain fingerprints and threat metadata only. They are anonymous scan aggregates, not moderator-approved reports.</p>
+            )}
+            {source === 'local' && (
+              <p>Showing seeded examples and scans from this browser session. Configure Supabase to share anonymous scan metadata with the campus pool.</p>
+            )}
+            {source === 'loading' && <p>Loading campus aggregates. Offer text is never included in the database request.</p>}
+            {source === 'error' && <p>Live data could not be loaded. The dashboard is not substituting sample entries for live records.</p>}
+            {error && <p role="alert" className="mt-1 text-[#FCA5A5]">{error}</p>}
+          </div>
         </div>
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-slate-400">
           <Filter className="h-3.5 w-3.5" aria-hidden="true" />
@@ -97,7 +144,11 @@ export default function AnomalyFeed({ logs = SEED_ANOMALY_LOGS }: { logs?: Anoma
         <div className="mt-5 space-y-3">
           {visibleLogs.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#344156] p-8 text-center text-sm text-slate-400">
-              No anomaly entries for this vector.
+              {isLoading
+                ? 'Loading anomaly entries…'
+                : error
+                  ? 'Anomaly entries are unavailable until the backend read succeeds.'
+                  : 'No anomaly entries for this vector.'}
             </div>
           ) : (
             visibleLogs.map((entry) => (

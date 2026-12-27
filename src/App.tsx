@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent } from 'react'
 import {
   ArrowRight,
@@ -20,7 +20,14 @@ import TriagePanel from './components/TriagePanel'
 import { analyzeOffer } from './lib/ruleEngine'
 import { decodeQrFromImageFile, parseQrPayload } from './lib/qrDecoder'
 import { DEMO_PRESETS } from './lib/presets'
+import {
+  fetchCampusAnomalies,
+  inspectUrlViaEdge,
+  recordAnonymousScan,
+} from './lib/threatApi'
+import { isSupabaseConfigured } from './lib/supabaseClient'
 import type {
+  AnomalyLogEntry,
   DemoPreset,
   QrDecodeResult,
   ScanInput,
@@ -30,6 +37,28 @@ import type {
 } from './types/scan'
 
 type AppView = 'scanner' | 'anomalies'
+type AnomalySource = 'loading' | 'live' | 'local' | 'error'
+type BackendOperation<T> = { value: T } | { error: string }
+type UrlInspectionResult = Awaited<ReturnType<typeof inspectUrlViaEdge>>
+
+interface UrlInspectionState {
+  url: string
+  pending: boolean
+  result?: UrlInspectionResult
+  error?: string
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'An unexpected backend error occurred.'
+}
+
+async function captureBackendOperation<T>(operation: Promise<T>): Promise<BackendOperation<T>> {
+  try {
+    return { value: await operation }
+  } catch (error) {
+    return { error: getErrorMessage(error) }
+  }
+}
 
 const LAYER_ORDER: SignalLayer[] = [
   'PAYMENT_TRAP',
@@ -91,9 +120,46 @@ function App() {
   const [isScanning, setIsScanning] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [isDecoding, setIsDecoding] = useState(false)
+  const [campusAnomalies, setCampusAnomalies] = useState<AnomalyLogEntry[]>([])
+  const [isLoadingAnomalies, setIsLoadingAnomalies] = useState(true)
+  const [anomalyError, setAnomalyError] = useState('')
+  const [anomalySource, setAnomalySource] = useState<AnomalySource>('loading')
+  const [scanRecordError, setScanRecordError] = useState('')
+  const [lastRecordedScan, setLastRecordedScan] = useState<AnomalyLogEntry | null>(null)
+  const [urlInspection, setUrlInspection] = useState<UrlInspectionState | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const resultsRef = useRef<HTMLElement | null>(null)
   const scanTimerRef = useRef<number | null>(null)
+  const scanRunRef = useRef(0)
+  const anomalyRequestRef = useRef(0)
+
+  const refreshAnomalies = useCallback((): Promise<AnomalyLogEntry[] | null> => {
+    const requestId = ++anomalyRequestRef.current
+
+    return fetchCampusAnomalies()
+      .then((entries) => {
+        if (requestId === anomalyRequestRef.current) {
+          setCampusAnomalies(entries)
+          setAnomalyError('')
+          setAnomalySource(isSupabaseConfigured ? 'live' : 'local')
+        }
+        return entries
+      })
+      .catch((error: unknown) => {
+        if (requestId === anomalyRequestRef.current) {
+          setAnomalyError(getErrorMessage(error))
+          setAnomalySource('error')
+        }
+        return null
+      })
+      .finally(() => {
+        if (requestId === anomalyRequestRef.current) setIsLoadingAnomalies(false)
+      })
+  }, [])
+
+  useEffect(() => {
+    void refreshAnomalies()
+  }, [refreshAnomalies])
 
   useEffect(() => {
     const elements = document.querySelectorAll<HTMLElement>('[data-reveal]')
@@ -135,15 +201,81 @@ function App() {
     vector,
   })
 
+  const persistScanResult = async (scanResult: ScanResult, scanId: number) => {
+    const url = scanResult.extractedUrls[0]
+    setUrlInspection(url ? { url, pending: true } : null)
+
+    const [recordOutcome, inspectionOutcome] = await Promise.all([
+      captureBackendOperation(recordAnonymousScan(scanResult)),
+      url ? captureBackendOperation(inspectUrlViaEdge(url)) : Promise.resolve(null),
+    ])
+
+    if (scanId !== scanRunRef.current) return
+
+    if ('value' in recordOutcome) {
+      const savedScan = recordOutcome.value
+      setLastRecordedScan(savedScan)
+      if (isSupabaseConfigured) {
+        setIsLoadingAnomalies(true)
+        const fetchedEntries = await refreshAnomalies()
+        if (scanId !== scanRunRef.current) return
+
+        if (fetchedEntries) {
+          setCampusAnomalies([
+            savedScan,
+            ...fetchedEntries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
+          ].slice(0, 100))
+        } else {
+          setCampusAnomalies((entries) => [
+            savedScan,
+            ...entries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
+          ].slice(0, 100))
+        }
+      } else {
+        setCampusAnomalies((entries) => {
+          const existingEntry = entries.find((entry) => entry.fingerprint === savedScan.fingerprint)
+          if (!existingEntry) return [savedScan, ...entries].slice(0, 100)
+
+          const hitCount = existingEntry.hitCount + 1
+          const status = existingEntry.status === 'REPORTED_1930'
+            ? existingEntry.status
+            : hitCount >= 3
+              ? 'SPIKE_DETECTED'
+              : existingEntry.status
+
+          return [
+            { ...savedScan, id: existingEntry.id, hitCount, status },
+            ...entries.filter((entry) => entry.fingerprint !== savedScan.fingerprint),
+          ].slice(0, 100)
+        })
+      }
+    } else {
+      setScanRecordError(recordOutcome.error)
+    }
+
+    if (url && inspectionOutcome) {
+      if ('value' in inspectionOutcome) {
+        setUrlInspection({ url, pending: false, result: inspectionOutcome.value })
+      } else {
+        setUrlInspection({ url, pending: false, error: inspectionOutcome.error })
+      }
+    }
+  }
+
   const completeScan = (input: ScanInput, scrollToResults = false) => {
     if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current)
+    const scanId = ++scanRunRef.current
     const nextResult = analyzeOffer(input)
     setIsScanning(true)
     setError('')
+    setScanRecordError('')
+    setLastRecordedScan(null)
+    setUrlInspection(null)
     scanTimerRef.current = window.setTimeout(() => {
       setResult(nextResult)
       setIsScanning(false)
       scanTimerRef.current = null
+      void persistScanResult(nextResult, scanId)
       if (scrollToResults && window.innerWidth < 1280) {
         resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
@@ -277,7 +409,7 @@ function App() {
               Risk signals, not a verdict
             </span>
             <span className="rounded-full border border-[#10B981]/30 bg-[#10B981]/5 px-3 py-1.5 text-[10px] font-medium text-[#10B981]">
-              Local scan · no upload
+              {isSupabaseConfigured ? 'Supabase configured · metadata only' : 'Local scan · no upload'}
             </span>
           </nav>
         </div>
@@ -285,7 +417,16 @@ function App() {
 
       {activeView === 'anomalies' ? (
         <div key="anomalies" className="page-enter">
-          <AnomalyFeed />
+          <AnomalyFeed
+            logs={campusAnomalies}
+            isLoading={isLoadingAnomalies}
+            error={anomalyError}
+            source={anomalySource}
+            onRefresh={() => {
+              setIsLoadingAnomalies(true)
+              void refreshAnomalies()
+            }}
+          />
         </div>
       ) : (
         <main key="scanner" className="page-enter mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
@@ -487,7 +628,7 @@ function App() {
 
               <div className="mt-5 flex flex-col justify-between gap-3 border-t border-[#263247] pt-4 sm:flex-row sm:items-center">
                 <p className="max-w-md text-xs leading-5 text-slate-400">
-                  This build scans locally in your browser. It does not upload or persist the offer.
+                  Offer analysis stays in your browser. When configured, only the anonymous fingerprint and threat metadata are saved; the extracted URL is inspected separately.
                 </p>
                 <button
                   type="button"
@@ -520,6 +661,56 @@ function App() {
 
               <div key={result.scannedAt} className="result-enter space-y-5">
                 <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
+
+              {(lastRecordedScan || scanRecordError) && (
+                <p
+                  role={scanRecordError ? 'alert' : 'status'}
+                  className={`rounded-xl border px-3 py-2 text-xs ${
+                    scanRecordError
+                      ? 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]'
+                      : 'border-[#10B981]/30 bg-[#10B981]/5 text-[#10B981]'
+                  }`}
+                >
+                  {scanRecordError
+                    ? `Could not record anonymous scan metadata: ${scanRecordError}`
+                    : isSupabaseConfigured
+                      ? `Anonymous scan metadata recorded · ${lastRecordedScan?.hitCount} campus hit${lastRecordedScan?.hitCount === 1 ? '' : 's'}`
+                      : 'Scan metadata remains in local demo state; nothing was uploaded.'}
+                </p>
+              )}
+
+              {urlInspection && (
+                <div
+                  role={urlInspection.pending ? 'status' : 'group'}
+                  aria-label="URL safety inspection"
+                  className="rounded-xl border border-[#263247] bg-[#131B2B] p-3"
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                    {urlInspection.pending && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[#B8FF2C]" aria-hidden="true" />}
+                    <span>{urlInspection.pending ? 'Inspecting extracted URL…' : 'Extracted URL inspection'}</span>
+                  </div>
+                  <p className="mt-2 break-all font-mono text-[11px] leading-5 text-slate-400">{urlInspection.url}</p>
+                  {urlInspection.error && (
+                    <p className="mt-2 text-xs text-[#FCA5A5]">Inspection request failed: {urlInspection.error}</p>
+                  )}
+                  {urlInspection.result && (
+                    <div className={`mt-2 text-xs ${urlInspection.result.ssrfBlocked ? 'text-[#FCA5A5]' : 'text-slate-300'}`}>
+                      <p>
+                        {urlInspection.result.ssrfBlocked ? 'Blocked by SSRF protection. ' : ''}
+                        {urlInspection.result.note}
+                        {urlInspection.result.redirectCount !== undefined
+                          ? ` · ${urlInspection.result.redirectCount} redirect${urlInspection.result.redirectCount === 1 ? '' : 's'}`
+                          : ''}
+                      </p>
+                      {urlInspection.result.finalUrl && (
+                        <p className="mt-1 break-all font-mono text-[11px] text-slate-400">
+                          Final URL: {urlInspection.result.finalUrl}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="interactive-card rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -596,8 +787,7 @@ function App() {
           </div>
 
           <footer data-reveal className="mt-8 border-t border-[#263247] pt-4 text-center text-xs leading-5 text-slate-500">
-            OfferGuard provides risk signals, not a verdict. Community reporting and keyed-HMAC matching are not
-            connected in this build. Verify independently before acting.
+            OfferGuard provides risk signals, not a verdict. Campus entries aggregate anonymous fingerprints and are not moderator-approved reports. Verify independently before acting.
           </footer>
         </main>
       )}

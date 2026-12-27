@@ -74,10 +74,10 @@ export default function RiskGauge({ score, riskLevel, fingerprint }: RiskGaugePr
       </div>
 
       <div className="mt-3 rounded-lg border border-[#263247] bg-[#0B0F17] px-3 py-2">
-        <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Local scan fingerprint</p>
+        <p className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Scan fingerprint</p>
         <p className="mt-1 break-all font-mono text-xs text-[#B8FF2C]">{fingerprint}</p>
         <p className="mt-1 text-[10px] leading-4 text-slate-500">
-          A local correlation ID, not a keyed HMAC or a community report.
+          A deterministic content fingerprint used to group repeat scans, not a user identity.
         </p>
       </div>
     </section>
