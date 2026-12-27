@@ -127,6 +127,21 @@ function isBlockedIp(address: string): boolean {
     || isNotGlobalUnicast;
 }
 
+function isNoDnsDataError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const dnsError = error as { ares_code?: unknown; code?: unknown };
+  return dnsError.ares_code === 'ENODATA' || dnsError.code === 'ENODATA';
+}
+
+async function resolveDnsAddresses(host: string, recordType: 'A' | 'AAAA'): Promise<string[]> {
+  try {
+    return await Deno.resolveDns(host, recordType);
+  } catch (error) {
+    if (isNoDnsDataError(error)) return [];
+    throw error;
+  }
+}
+
 async function destinationIsSafe(hostname: string): Promise<string | null> {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
   if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
@@ -135,11 +150,18 @@ async function destinationIsSafe(hostname: string): Promise<string | null> {
   if (isBlockedIp(host)) return 'Private, loopback, and reserved IP addresses are not allowed.';
   if (parseIpv4(host) || host.includes(':')) return null;
 
-  const answers = await Promise.allSettled([
-    Deno.resolveDns(host, 'A'),
-    Deno.resolveDns(host, 'AAAA'),
-  ]);
-  const addresses = answers.flatMap((answer) => answer.status === 'fulfilled' ? answer.value : []);
+  let addresses: string[];
+  try {
+    // ENODATA is normal for single-stack hosts; any other DNS failure blocks the destination.
+    const [ipv4Addresses, ipv6Addresses] = await Promise.all([
+      resolveDnsAddresses(host, 'A'),
+      resolveDnsAddresses(host, 'AAAA'),
+    ]);
+    addresses = [...ipv4Addresses, ...ipv6Addresses];
+  } catch {
+    return 'DNS resolution failed; the destination was blocked.';
+  }
+
   if (addresses.length === 0) return 'The destination could not be safely resolved.';
   if (addresses.some(isBlockedIp)) {
     return 'The destination resolves to a private, loopback, or reserved IP address.';
