@@ -37,6 +37,61 @@ describe('analyzeOffer', () => {
     expect(officialDomain.signals.some((signal) => signal.id.startsWith('dom-lookalike-'))).toBe(false);
   });
 
+  it('extracts and deduplicates free webmail addresses in the offer text', () => {
+    const result = analyzeOffer({
+      offerText: 'TCS hiring contact: tcs.hr+campus@gmail.com',
+      senderEmail: 'tcs.hr+campus@gmail.com',
+      vector: 'EMAIL_OFFER',
+    });
+    const webmailSignals = result.signals.filter((signal) => signal.id === 'dom-free-webmail');
+
+    expect(webmailSignals).toHaveLength(1);
+    expect(webmailSignals[0].evidence).toBe('tcs.hr+campus@gmail.com');
+  });
+
+  it('detects every mentioned brand on a multi-brand lookalike host', () => {
+    const result = analyzeOffer({
+      offerText: 'TCS and Amazon internship applications: https://tcs-amazon-careers.xyz/apply',
+      vector: 'PHISHING_URL',
+    });
+    const lookalike = result.signals.find((signal) => signal.id === 'dom-lookalike-tcs-amazon-careers.xyz');
+
+    expect(lookalike?.title).toContain('TCS');
+    expect(lookalike?.title).toContain('AMAZON');
+  });
+
+  it('cleans URL punctuation and checks each host only once', () => {
+    const result = analyzeOffer({
+      offerText:
+        'TCS application: https://fake-tcs.xyz/apply. Then https://fake-tcs.xyz/portal! HTTP://fake-tcs.xyz/secure',
+      offerUrl: 'https://fake-tcs.xyz/offer.',
+      vector: 'PHISHING_URL',
+    });
+    const hostSignalIds = result.signals
+      .filter((signal) => signal.id.endsWith('fake-tcs.xyz'))
+      .map((signal) => signal.id);
+
+    expect(result.extractedUrls).toContain('https://fake-tcs.xyz/apply');
+    expect(result.extractedUrls).toContain('https://fake-tcs.xyz/offer');
+    expect(hostSignalIds).toEqual(
+      expect.arrayContaining([
+        'dom-tld-fake-tcs.xyz',
+        'dom-insecure-http-fake-tcs.xyz',
+        'dom-lookalike-fake-tcs.xyz',
+      ]),
+    );
+    expect(new Set(hostSignalIds).size).toBe(hostSignalIds.length);
+  });
+
+  it('detects small verification fees', () => {
+    const result = analyzeOffer({
+      offerText: 'Pay ₹99 verification fee to confirm the placement.',
+      vector: 'WHATSAPP_TEXT',
+    });
+
+    expect(result.signals.map((signal) => signal.id)).toContain('pay-rupee-demand');
+  });
+
   it('keeps the legitimate Razorpay campus offer low risk', () => {
     const result = analyzeOffer(DEMO_PRESETS[3]);
 

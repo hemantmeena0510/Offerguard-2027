@@ -26,4 +26,8 @@ describe('parseQrPayload', () => {
       'http://campus.example.org/register',
     ]);
   });
+
+  it('does not throw on malformed percent-encoding in a UPI payload', () => {
+    expect(() => parseQrPayload('upi://pay?pa=scammer%ZZ@ybl&pn=Placement%')).not.toThrow();
+  });
 });
