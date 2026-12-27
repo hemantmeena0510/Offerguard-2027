@@ -48,6 +48,11 @@ function RiskBadge({ riskLevel }: { riskLevel: AnomalyLogEntry['riskLevel'] }) {
   )
 }
 
+function formatTimestamp(timestamp: string): string {
+  const date = new Date(timestamp)
+  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString()
+}
+
 export default function AnomalyFeed({
   logs,
   isLoading,
@@ -74,13 +79,14 @@ export default function AnomalyFeed({
     <section className="page-enter mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
       <div data-reveal className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <div className="flex items-center gap-2 text-[#B8FF2C]">
+          <div className="flex items-center gap-2 text-og-green">
             <Activity className="h-4 w-4" aria-hidden="true" />
             <p className="text-xs font-semibold uppercase tracking-[0.18em]">Campus signal dashboard</p>
           </div>
           <h1 className="mt-2 text-2xl font-bold text-white sm:text-3xl">Campus Threat &amp; Log Anomalies</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-            Review anonymous scan fingerprints and aggregate campus hit counts. Records contain no offer text.
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-og-muted">
+            Repeated fingerprints and hit counts help surface patterns. Live entries are community aggregates,
+            not proof that an offer is fraudulent or moderator-approved.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -97,17 +103,17 @@ export default function AnomalyFeed({
             onClick={onRefresh}
             disabled={isLoading}
             aria-label="Refresh campus anomaly logs"
-            className="rounded-lg border border-[#344156] p-2 text-slate-300 transition hover:border-[#B8FF2C]/50 hover:text-[#B8FF2C] disabled:cursor-wait disabled:opacity-50"
+            className="rounded-lg border border-og-line-strong p-2 text-og-muted transition hover:border-og-green/50 hover:text-og-green disabled:cursor-wait disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <div data-reveal className="mt-6 rounded-2xl border border-[#263247] bg-[#131B2B] p-4 sm:p-5">
-        <div className="mb-5 flex items-start gap-3 rounded-xl border border-[#344156] bg-[#0B0F17] p-3">
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-          <div className="text-xs leading-5 text-slate-400">
+      <div data-reveal className="og-panel mt-6 p-4 sm:p-5">
+        <div className="mb-5 flex items-start gap-3 rounded-xl border border-og-line-strong bg-og-bg p-3">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-og-muted" aria-hidden="true" />
+          <div className="text-xs leading-5 text-og-muted">
             {source === 'live' && (
               <p>Live records contain fingerprints and threat metadata only. They are anonymous scan aggregates, not moderator-approved reports.</p>
             )}
@@ -119,9 +125,12 @@ export default function AnomalyFeed({
             {error && <p role="alert" className="mt-1 text-[#FCA5A5]">{error}</p>}
           </div>
         </div>
-        <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-slate-400">
-          <Filter className="h-3.5 w-3.5" aria-hidden="true" />
-          Filter by threat vector
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-og-muted">
+            <Filter className="h-3.5 w-3.5" aria-hidden="true" />
+            Filter by threat vector
+          </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           {FILTERS.map((option) => (
@@ -132,8 +141,8 @@ export default function AnomalyFeed({
               onClick={() => setFilter(option.value)}
               className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                 filter === option.value
-                  ? 'border-[#B8FF2C]/50 bg-[#B8FF2C]/10 text-[#B8FF2C]'
-                  : 'border-[#344156] text-slate-300 hover:border-slate-500'
+                  ? 'border-og-green/50 bg-og-green/10 text-og-green'
+                  : 'border-og-line-strong text-og-muted hover:border-og-line-strong'
               }`}
             >
               {option.label}
@@ -141,32 +150,41 @@ export default function AnomalyFeed({
           ))}
         </div>
 
-        <div className="mt-5 space-y-3">
-          {visibleLogs.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#344156] p-8 text-center text-sm text-slate-400">
-              {isLoading
-                ? 'Loading anomaly entries…'
-                : error
-                  ? 'Anomaly entries are unavailable until the backend read succeeds.'
-                  : 'No anomaly entries for this vector.'}
+        <div className="mt-5 space-y-3" aria-busy={isLoading}>
+          {isLoading ? (
+            <div role="status" className="flex items-center justify-center gap-2 rounded-xl border border-og-line p-8 text-sm text-og-muted">
+              <LoaderCircle className="h-4 w-4 animate-spin text-og-green" aria-hidden="true" />
+              Loading campus records…
+            </div>
+          ) : error ? (
+            <div role="alert" className="rounded-xl border border-dashed border-og-line-strong p-8 text-center text-sm text-og-muted">
+              {error} No sample records are being shown as a live-data fallback.
+            </div>
+          ) : visibleLogs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-og-line-strong p-8 text-center text-sm text-og-muted">
+              {source === 'local'
+                ? 'No illustrative entries for this vector.'
+                : 'No campus pattern records have been returned for this vector.'}
             </div>
           ) : (
             visibleLogs.map((entry) => (
-              <article key={entry.id} className="interactive-card rounded-xl border border-[#263247] bg-[#0B0F17] p-4">
+              <article key={entry.id} className="og-campus-entry interactive-card rounded-xl border border-og-line bg-og-bg p-4">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-[#B8FF2C]">{entry.fingerprint}</span>
+                      <span className="font-mono text-xs font-semibold text-og-green">{entry.fingerprint}</span>
                       <RiskBadge riskLevel={entry.riskLevel} />
-                      <span className="rounded-full border border-[#344156] px-2 py-0.5 text-[10px] text-slate-300">
+                      <span className="rounded-full border border-og-line-strong px-2 py-0.5 text-[10px] text-og-muted">
                         {VECTOR_LABELS[entry.vector]}
                       </span>
                     </div>
                     <h2 className="mt-2 font-medium text-white">{entry.topSignal}</h2>
-                    <p className="mt-1 text-xs text-slate-400">{entry.campusTag} · {entry.timestamp}</p>
+                    <p className="mt-1 text-xs text-og-muted">
+                      {entry.campusTag} · {formatTimestamp(entry.timestamp)}
+                    </p>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <span className="rounded-lg border border-[#344156] px-2.5 py-1.5 text-xs text-slate-300">
+                    <span className="rounded-lg border border-og-line-strong px-2.5 py-1.5 text-xs text-og-muted">
                       {entry.hitCount} {entry.hitCount === 1 ? 'hit' : 'hits'}
                     </span>
                     <span className={`rounded-full border px-2.5 py-1.5 text-[10px] font-bold ${STATUS_STYLES[entry.status]}`}>
