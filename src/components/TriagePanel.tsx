@@ -76,7 +76,7 @@ export default function TriagePanel({ complaintDraft }: TriagePanelProps) {
         </div>
       </div>
 
-      <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Incident response scenarios">
+      <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Incident response scenarios" aria-orientation="horizontal">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -110,7 +110,7 @@ export default function TriagePanel({ complaintDraft }: TriagePanelProps) {
         className="mt-4 rounded-xl border border-og-line bg-og-bg p-4"
       >
         {activeTab === 'money' && (
-          <div key={activeTab} className="page-enter">
+          <div key={activeTab} className="triage-content-enter">
             <h3 className="flex items-center gap-2 font-medium text-[#EF4444]">
               <CircleAlert className="h-4 w-4" aria-hidden="true" />
               MONEY SENT
@@ -142,7 +142,7 @@ export default function TriagePanel({ complaintDraft }: TriagePanelProps) {
           </div>
         )}
         {activeTab === 'details' && (
-          <div key={activeTab} className="page-enter">
+          <div key={activeTab} className="triage-content-enter">
             <h3 className="flex items-center gap-2 font-medium text-[#F59E0B]">
               <KeyRound className="h-4 w-4" aria-hidden="true" />
               DETAILS EXPOSED
@@ -165,7 +165,7 @@ export default function TriagePanel({ complaintDraft }: TriagePanelProps) {
           </div>
         )}
         {activeTab === 'nothing' && (
-          <div key={activeTab} className="page-enter">
+          <div key={activeTab} className="triage-content-enter">
             <h3 className="flex items-center gap-2 font-medium text-[#10B981]">
               <MessageSquare className="h-4 w-4" aria-hidden="true" />
               NOTHING SHARED
