@@ -1,7 +1,21 @@
 import jsQR from 'jsqr';
 import type { QrDecodeResult } from '../types/scan';
 
-const URL_REGEX = /https?:\/\/[^\s"'<>]+/gi;
+export const URL_REGEX = /https?:\/\/[^\s"'<>]+/gi;
+
+export function extractCleanUrls(text: string): string[] {
+  return (text.match(URL_REGEX) ?? [])
+    .map((url) => url.replace(/[.,);!?]+$/, ''))
+    .filter((url) => url.length > 0);
+}
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
 
 export function parseQrPayload(raw: string): QrDecodeResult {
   const trimmed = raw.trim();
@@ -23,13 +37,13 @@ export function parseQrPayload(raw: string): QrDecodeResult {
       const paMatch = trimmed.match(/[?&]pa=([^&]+)/i);
       const pnMatch = trimmed.match(/[?&]pn=([^&]+)/i);
       const amMatch = trimmed.match(/[?&]am=([^&]+)/i);
-      upiVpa = paMatch ? decodeURIComponent(paMatch[1]) : undefined;
-      upiPayee = pnMatch ? decodeURIComponent(pnMatch[1]) : undefined;
-      upiAmount = amMatch ? decodeURIComponent(amMatch[1]) : undefined;
+      upiVpa = paMatch ? safeDecodeURIComponent(paMatch[1]) : undefined;
+      upiPayee = pnMatch ? safeDecodeURIComponent(pnMatch[1]) : undefined;
+      upiAmount = amMatch ? safeDecodeURIComponent(amMatch[1]) : undefined;
     }
   }
 
-  const extractedUrls = trimmed.match(URL_REGEX) ?? [];
+  const extractedUrls = extractCleanUrls(trimmed);
 
   return {
     rawPayload: trimmed,

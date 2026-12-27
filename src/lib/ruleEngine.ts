@@ -1,4 +1,4 @@
-import { parseQrPayload } from './qrDecoder';
+import { extractCleanUrls, parseQrPayload } from './qrDecoder';
 import type {
   MatchedSignal,
   QrDecodeResult,
@@ -7,8 +7,8 @@ import type {
   ScanResult,
 } from '../types/scan';
 
-const URL_REGEX = /https?:\/\/[^\s"'<>]+/gi;
 const UPI_REGEX = /\b[a-zA-Z0-9._-]{2,}@(okaxis|okhdfcbank|okicici|oksbi|ybl|ibl|axl|paytm|upi|apl|fbl)\b/gi;
+const EMAIL_REGEX = /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g;
 
 const FREE_WEBMAIL_DOMAINS = [
   'gmail.com',
@@ -129,10 +129,11 @@ export function analyzeOffer(input: ScanInput): ScanResult {
 
   // Gather all URLs across text, explicit URL box, and QR payload
   const urlSet = new Set<string>();
-  for (const u of text.match(URL_REGEX) ?? []) urlSet.add(u);
+  for (const u of extractCleanUrls(text)) urlSet.add(u);
   if (input.offerUrl?.trim()) {
-    const cleaned = input.offerUrl.trim();
-    urlSet.add(/^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`);
+    const trimmedUrl = input.offerUrl.trim();
+    const normalizedUrl = /^https?:\/\//i.test(trimmedUrl) ? trimmedUrl : `https://${trimmedUrl}`;
+    for (const url of extractCleanUrls(normalizedUrl)) urlSet.add(url);
   }
   if (qrDecoded) {
     for (const u of qrDecoded.extractedUrls) urlSet.add(u);
@@ -160,7 +161,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
     });
   }
 
-  const rupeeAskMatch = text.match(/(?:rs\.?|inr|₹)\s*[0-9,]{3,6}/i);
+  const rupeeAskMatch = text.match(/(?:rs\.?|inr|₹)\s*\d[\d,]*(?:\.\d{1,2})?/i);
   if (rupeeAskMatch && /(pay|send|transfer|deposit|upi|qr|scan)/i.test(lower)) {
     signals.push({
       id: 'pay-rupee-demand',
@@ -224,27 +225,45 @@ export function analyzeOffer(input: ScanInput): ScanResult {
   }
 
   // --- LAYER 3: DOMAIN, EMAIL & BRAND IMPERSONATION ---
-  const mentionedBrand = IMPERSONATED_BRANDS.find((b) => new RegExp(`\\b${b}\\b`, 'i').test(lower));
+  const mentionedBrands = IMPERSONATED_BRANDS.filter((brand) =>
+    new RegExp(`\\b${brand}\\b`, 'i').test(lower),
+  );
 
-  if (senderEmail.includes('@')) {
-    const domain = senderEmail.split('@')[1];
-    if (FREE_WEBMAIL_DOMAINS.includes(domain)) {
-      signals.push({
-        id: 'dom-free-webmail',
-        layer: 'DOMAIN_IDENTITY',
-        title: mentionedBrand
-          ? `Brand Impersonation via Free Webmail (${mentionedBrand.toUpperCase()})`
-          : 'Recruiter Using Free Personal Email',
-        detail: `Sender uses @${domain} instead of an official corporate domain.`,
-        weight: mentionedBrand ? 28 : 14,
-        evidence: senderEmail,
-      });
-    }
+  const emailSet = new Set<string>();
+  if (senderEmail) emailSet.add(senderEmail);
+  for (const email of text.match(EMAIL_REGEX) ?? []) {
+    emailSet.add(email.toLowerCase());
+  }
+  const freeWebmailEmails = Array.from(emailSet).filter((email) =>
+    FREE_WEBMAIL_DOMAINS.includes(email.slice(email.lastIndexOf('@') + 1)),
+  );
+
+  if (freeWebmailEmails.length > 0) {
+    const domains = Array.from(
+      new Set(freeWebmailEmails.map((email) => email.slice(email.lastIndexOf('@') + 1))),
+    );
+    signals.push({
+      id: 'dom-free-webmail',
+      layer: 'DOMAIN_IDENTITY',
+      title: mentionedBrands.length > 0
+        ? `Brand Impersonation via Free Webmail (${mentionedBrands.map((brand) => brand.toUpperCase()).join(', ')})`
+        : 'Recruiter Using Free Personal Email',
+      detail: `Sender or offer text uses free webmail domain${domains.length === 1 ? '' : 's'}: ${domains.join(', ')}.`,
+      weight: mentionedBrands.length > 0 ? 28 : 14,
+      evidence: freeWebmailEmails.join(', '),
+    });
   }
 
+  const urlsByHost = new Map<string, string[]>();
   for (const url of extractedUrls) {
     const host = getHostname(url);
     if (!host) continue;
+    const hostUrls = urlsByHost.get(host) ?? [];
+    hostUrls.push(url);
+    urlsByHost.set(host, hostUrls);
+  }
+
+  for (const [host, hostUrls] of urlsByHost) {
 
     if (SHORTENER_DOMAINS.some((s) => host === s || host.endsWith(`.${s}`))) {
       signals.push({
@@ -253,7 +272,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
         title: 'Obfuscated URL Shortener',
         detail: `Shortened link (${host}) hides the real destination domain from inspection.`,
         weight: 18,
-        evidence: url,
+        evidence: hostUrls[0],
       });
     }
 
@@ -268,30 +287,32 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       });
     }
 
-    if (url.startsWith('http://')) {
+    const insecureUrl = hostUrls.find((url) => /^http:\/\//i.test(url));
+    if (insecureUrl) {
       signals.push({
         id: `dom-insecure-http-${host}`,
         layer: 'DOMAIN_IDENTITY',
         title: 'Unencrypted HTTP Link',
         detail: 'Offer portal lacks HTTPS encryption—unsafe for identity documents or payments.',
         weight: 12,
-        evidence: url,
+        evidence: insecureUrl,
       });
     }
 
-    const isOfficialBrandDomain =
-      mentionedBrand !== undefined &&
-      (host === `${mentionedBrand}.com` ||
-        host.endsWith(`.${mentionedBrand}.com`) ||
-        host === `${mentionedBrand}.in` ||
-        host.endsWith(`.${mentionedBrand}.in`));
-
-    if (mentionedBrand && host.includes(mentionedBrand) && !isOfficialBrandDomain) {
+    const lookalikeBrands = mentionedBrands.filter((brand) => {
+      const isOfficialBrandDomain =
+        host === `${brand}.com` ||
+        host.endsWith(`.${brand}.com`) ||
+        host === `${brand}.in` ||
+        host.endsWith(`.${brand}.in`);
+      return host.includes(brand) && !isOfficialBrandDomain;
+    });
+    if (lookalikeBrands.length > 0) {
       signals.push({
         id: `dom-lookalike-${host}`,
         layer: 'DOMAIN_IDENTITY',
-        title: `Lookalike Domain Spoofing ${mentionedBrand.toUpperCase()}`,
-        detail: `Host "${host}" embeds the brand name without belonging to the official corporate root domain.`,
+        title: `Lookalike Domain Spoofing ${lookalikeBrands.map((brand) => brand.toUpperCase()).join(', ')}`,
+        detail: `Host "${host}" embeds brand names without belonging to their official corporate root domains.`,
         weight: 30,
         evidence: host,
       });
