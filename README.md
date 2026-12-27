@@ -1,32 +1,79 @@
-# React + TypeScript + Vite
+# OfferGuard
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+**INCURSION 2027 · Track Firewall Zero · Problem Statement FZ-1**
 
-Currently, two official plugins are available:
+**Team Zero Latency** — Rohit Kumar, Hemant Meena, Rishabh Gupta · IIIT Sonepat
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+OfferGuard helps students identify fraudulent internship and job offers before they share credentials, scan a QR code, or send money. It combines client-side offer analysis, QR payload inspection, URL safety checks, and privacy-preserving campus threat aggregation.
 
-## React Compiler
+## Problem Statement FZ-1: Quishing-to-Incident
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Phishing messages, malicious QR codes, and suspicious links often appear together in a single fake placement offer. Individual indicators can be missed when each channel is checked separately. FZ-1 calls for unified threat detection across phishing, QR codes, and log anomalies, with a path from detection to incident awareness.
 
-## Expanding the Oxlint configuration
+## Four-Layer Detection Engine
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+OfferGuard evaluates an offer across four signal layers:
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+1. **Payment traps** — suspicious deposits, UPI payment requests, and financial coercion.
+2. **Urgency coercion** — artificial deadlines, threats of losing a placement, and pressure to act immediately.
+3. **Domain identity** — suspicious URLs, lookalike domains, and sender/domain mismatches.
+4. **QR quishing** — QR payloads that encode risky URLs or payment intents.
+
+Signals contribute to a risk score and LOW, MEDIUM, or HIGH assessment. The browser-side engine generates a deterministic fingerprint so repeat reports can be aggregated without sending the offer text to Supabase.
+
+## SSRF and Zero-Raw-Text Privacy Model
+
+- **No raw offer messages in the database.** The campus log stores a fingerprint, threat vector, risk score and level, a short signal title, an anonymous campus tag, aggregate hit count, status, and timestamp.
+- **No sender address, message body, QR payload, or full offer URL is written to the campus log.** The signal title is selected from the detection engine’s matched signals rather than copied from the submitted message.
+- **URL inspection is a separate, stateless Edge Function.** It sends a `HEAD` request and does not persist the submitted URL or fetch a page body.
+- **SSRF protections** allow only HTTP(S), reject credentials and local/private/reserved destinations (including private DNS answers), re-check every redirect, cap redirects at three, and enforce a four-second total inspection timeout.
+- **RLS** allows anonymous reads of campus aggregates. Anonymous writes to the table are revoked; scan aggregation is performed through the `increment_threat_hit` RPC, which marks a fingerprint `SPIKE_DETECTED` at three or more hits.
+- **No Supabase configuration is required for local UI use.** Without environment variables, the client uses seeded anomaly examples and local-only scan results.
+
+Fingerprints are pseudonymous deterministic identifiers, not user accounts. Do not add personally identifying details to campus tags or signal titles.
+
+## Tech Stack
+
+- React, TypeScript, Vite, Tailwind CSS v4
+- Supabase Postgres with Row Level Security
+- Supabase Edge Functions (Deno)
+- Client-side rule engine and QR decoding
+
+## Local Setup
+
+Prerequisites: Node.js (npm included), and optionally a Supabase project plus the Supabase CLI for backend deployment.
+
+```powershell
+npm install
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+In PowerShell, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the project URL and public anon key from Supabase:
+
+```powershell
+$env:VITE_SUPABASE_URL = "https://your-project-id.supabase.co"
+$env:VITE_SUPABASE_ANON_KEY = "your-supabase-anon-key"
+```
+
+Keep service-role keys out of browser environment variables and source control. The app can still run without these values using its local fallback data.
+
+Start the app:
+
+```powershell
+npm run dev
+```
+
+Apply the database migration and deploy the URL inspection function:
+
+```powershell
+npx supabase login
+npx supabase link --project-ref YOUR_PROJECT_REF
+npx supabase db push
+npx supabase functions deploy inspect-offer
+```
+
+The Edge Function uses the project's Supabase function URL and does not require a service-role key in the browser.
+
+## Demo
+
+- **Live Demo URL:** _[Add live demo URL]_
+- **Demo Video:** _[Add demo video link]_
