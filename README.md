@@ -77,5 +77,5 @@ The Edge Function uses the project's Supabase function URL and does not require 
 
 ## Demo
 
-- **Live Demo URL:** _[Add live demo URL]_
+- **Live Demo URL:** _[https://offerguard-2027-three.vercel.app]_
 - **Demo Video:** _[Add demo video link]_
