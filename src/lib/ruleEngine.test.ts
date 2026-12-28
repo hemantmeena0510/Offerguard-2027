@@ -49,6 +49,44 @@ describe('analyzeOffer', () => {
     expect(webmailSignals[0].evidence).toBe('tcs.hr+campus@gmail.com');
   });
 
+  it('keeps a single free-email signal in the low-risk range', () => {
+    const result = analyzeOffer({
+      offerText: 'Please contact candidate.services@gmail.com for interview details.',
+      senderEmail: 'candidate.services@gmail.com',
+      vector: 'EMAIL_OFFER',
+    });
+
+    expect(result.score).toBeGreaterThanOrEqual(15);
+    expect(result.score).toBeLessThanOrEqual(25);
+    expect(result.riskLevel).toBe('LOW');
+  });
+
+  it('lands three moderate signals in the medium-risk range', () => {
+    const result = analyzeOffer({
+      offerText:
+        'Urgent: contact the recruiter on WhatsApp immediately to confirm your interview and join onboarding.',
+      senderEmail: 'recruiter@gmail.com',
+      vector: 'WHATSAPP_TEXT',
+    });
+
+    expect(result.score).toBeGreaterThanOrEqual(40);
+    expect(result.score).toBeLessThanOrEqual(60);
+    expect(result.riskLevel).toBe('MEDIUM');
+  });
+
+  it('keeps blocked private destinations in the severe-risk range', () => {
+    const result = analyzeOffer({
+      offerText: 'Complete verification using this portal.',
+      offerUrl: 'http://127.0.0.1/verify',
+      vector: 'PHISHING_URL',
+    });
+
+    expect(result.score).toBeGreaterThanOrEqual(75);
+    expect(result.score).toBeLessThanOrEqual(100);
+    expect(result.riskLevel).toBe('HIGH');
+    expect(result.signals.some((signal) => signal.id.startsWith('dom-ssrf-blocked-'))).toBe(true);
+  });
+
   it('detects every mentioned brand on a multi-brand lookalike host', () => {
     const result = analyzeOffer({
       offerText: 'TCS and Amazon internship applications: https://tcs-amazon-careers.xyz/apply',
@@ -96,7 +134,7 @@ describe('analyzeOffer', () => {
     const result = analyzeOffer(DEMO_PRESETS[3]);
 
     expect(result.riskLevel).toBe('LOW');
-    expect(result.score).toBeLessThan(28);
+    expect(result.score).toBeLessThan(40);
   });
 
   it('produces a consistent fingerprint in the documented format', () => {

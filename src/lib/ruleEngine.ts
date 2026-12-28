@@ -68,6 +68,13 @@ const HIGH_RISK_TLDS = [
   '.icu',
 ];
 
+const CATEGORY_CAPS: Record<MatchedSignal['layer'], number> = {
+  PAYMENT_TRAP: 55,
+  URGENCY_COERCION: 35,
+  DOMAIN_IDENTITY: 45,
+  QUISHING_QR: 50,
+};
+
 function computeDeterministicFingerprint(raw: string): string {
   // Fast deterministic 64-bit FNV-1a hex fingerprint (raw text never leaves client)
   let h1 = 0xdeadbeef ^ raw.length;
@@ -89,6 +96,20 @@ function getHostname(urlStr: string): string | null {
   } catch {
     return null;
   }
+}
+
+function isPrivateOrLocalHost(host: string): boolean {
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return host.includes(':');
+  const [first, second] = ipv4.slice(1).map(Number);
+  return first === 0
+    || first === 10
+    || first === 127
+    || first >= 224
+    || (first === 169 && second === 254)
+    || (first === 172 && second >= 16 && second <= 31)
+    || (first === 192 && second === 168);
 }
 
 function buildComplaintDraft(
@@ -156,7 +177,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       layer: 'PAYMENT_TRAP',
       title: 'Upfront Fee or Refundable Deposit Demand',
       detail: 'Legitimate Indian internships and recruiters never charge registration, laptop, or verification fees.',
-      weight: 35,
+      weight: 55,
       evidence: feeMatch[0],
     });
   }
@@ -168,7 +189,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       layer: 'PAYMENT_TRAP',
       title: 'Explicit Monetary Transfer Requested',
       detail: `Offer asks the candidate to pay ${rupeeAskMatch[0]} during hiring or onboarding.`,
-      weight: 25,
+      weight: 45,
       evidence: rupeeAskMatch[0],
     });
   }
@@ -179,7 +200,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       layer: 'PAYMENT_TRAP',
       title: 'Personal UPI Handle Detected',
       detail: 'Payment is directed to a personal/consumer UPI VPA rather than a verified corporate gateway.',
-      weight: 20,
+      weight: 35,
       evidence: extractedUpiIds.join(', '),
     });
   }
@@ -194,7 +215,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       layer: 'URGENCY_COERCION',
       title: 'Artificial Deadline / Urgency Pressure',
       detail: 'High-pressure countdowns are used to stop students from checking with their placement cell.',
-      weight: 18,
+      weight: 20,
       evidence: urgencyMatch[0],
     });
   }
@@ -208,7 +229,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       layer: 'URGENCY_COERCION',
       title: 'Unrealistic Selection / Task-Fraud Bait',
       detail: 'Direct selection without interviews or high daily task payouts match MHA-flagged job-scam scripts.',
-      weight: 20,
+      weight: 22,
       evidence: noInterviewMatch[0],
     });
   }
@@ -219,7 +240,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
       layer: 'URGENCY_COERCION',
       title: 'Unofficial WhatsApp / Telegram Onboarding',
       detail: 'Moving hiring conversations off corporate email onto WhatsApp/Telegram weakens auditability.',
-      weight: 10,
+      weight: 18,
       evidence: 'WhatsApp/Telegram onboarding channel',
     });
   }
@@ -249,7 +270,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
         ? `Brand Impersonation via Free Webmail (${mentionedBrands.map((brand) => brand.toUpperCase()).join(', ')})`
         : 'Recruiter Using Free Personal Email',
       detail: `Sender or offer text uses free webmail domain${domains.length === 1 ? '' : 's'}: ${domains.join(', ')}.`,
-      weight: mentionedBrands.length > 0 ? 28 : 14,
+      weight: mentionedBrands.length > 0 ? 24 : 20,
       evidence: freeWebmailEmails.join(', '),
     });
   }
@@ -265,13 +286,24 @@ export function analyzeOffer(input: ScanInput): ScanResult {
 
   for (const [host, hostUrls] of urlsByHost) {
 
+    if (isPrivateOrLocalHost(host)) {
+      signals.push({
+        id: `dom-ssrf-blocked-${host}`,
+        layer: 'DOMAIN_IDENTITY',
+        title: 'Blocked Private or Local Destination',
+        detail: `Destination "${host}" is private, local, or otherwise blocked from network inspection.`,
+        weight: 40,
+        evidence: hostUrls[0],
+      });
+    }
+
     if (SHORTENER_DOMAINS.some((s) => host === s || host.endsWith(`.${s}`))) {
       signals.push({
         id: `dom-shortener-${host}`,
         layer: 'DOMAIN_IDENTITY',
         title: 'Obfuscated URL Shortener',
         detail: `Shortened link (${host}) hides the real destination domain from inspection.`,
-        weight: 18,
+        weight: 16,
         evidence: hostUrls[0],
       });
     }
@@ -282,7 +314,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
         layer: 'DOMAIN_IDENTITY',
         title: 'High-Risk / Disposable Domain TLD',
         detail: `Domain "${host}" uses a low-cost TLD commonly abused in phishing kits.`,
-        weight: 22,
+        weight: 20,
         evidence: host,
       });
     }
@@ -294,7 +326,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
         layer: 'DOMAIN_IDENTITY',
         title: 'Unencrypted HTTP Link',
         detail: 'Offer portal lacks HTTPS encryption—unsafe for identity documents or payments.',
-        weight: 12,
+        weight: 8,
         evidence: insecureUrl,
       });
     }
@@ -313,7 +345,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
         layer: 'DOMAIN_IDENTITY',
         title: `Lookalike Domain Spoofing ${lookalikeBrands.map((brand) => brand.toUpperCase()).join(', ')}`,
         detail: `Host "${host}" embeds brand names without belonging to their official corporate root domains.`,
-        weight: 30,
+        weight: 36,
         evidence: host,
       });
     }
@@ -327,7 +359,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
         layer: 'QUISHING_QR',
         title: 'Quishing Alert: QR Triggers Outgoing UPI Payment',
         detail: `Scanning this QR initiates a payment${qrDecoded.upiAmount ? ` of ₹${qrDecoded.upiAmount}` : ''} to ${qrDecoded.upiVpa ?? 'an external VPA'}. You NEVER scan a QR code to receive a stipend or verify an offer.`,
-        weight: 40,
+        weight: 50,
         evidence: qrDecoded.rawPayload.slice(0, 90),
       });
     } else if (qrDecoded.extractedUrls.length > 0) {
@@ -338,7 +370,7 @@ export function analyzeOffer(input: ScanInput): ScanResult {
           layer: 'QUISHING_QR',
           title: 'Quishing Alert: QR Points to Raw IP Address',
           detail: `QR code redirects directly to raw IP "${qrHost}" instead of a verifiable company domain.`,
-          weight: 35,
+          weight: 40,
           evidence: qrDecoded.extractedUrls[0],
         });
       } else {
@@ -347,16 +379,51 @@ export function analyzeOffer(input: ScanInput): ScanResult {
           layer: 'QUISHING_QR',
           title: 'QR Code Redirects to External Web Portal',
           detail: `Decoded QR destination (${qrHost ?? qrDecoded.extractedUrls[0]}) inspected against phishing rules.`,
-          weight: 10,
+          weight: 12,
           evidence: qrDecoded.extractedUrls[0],
         });
       }
     }
   }
 
-  const rawScore = signals.reduce((sum, s) => sum + s.weight, 0);
-  const score = Math.min(100, Math.max(0, rawScore));
-  const riskLevel: RiskLevel = score >= 60 ? 'HIGH' : score >= 28 ? 'MEDIUM' : 'LOW';
+  const categoryTotals = signals.reduce<Record<MatchedSignal['layer'], number>>(
+    (totals, signal) => {
+      totals[signal.layer] += signal.weight;
+      return totals;
+    },
+    {
+      PAYMENT_TRAP: 0,
+      URGENCY_COERCION: 0,
+      DOMAIN_IDENTITY: 0,
+      QUISHING_QR: 0,
+    },
+  );
+  const cappedCategoryScore = (Object.keys(categoryTotals) as MatchedSignal['layer'][])
+    .reduce((sum, layer) => sum + Math.min(categoryTotals[layer], CATEGORY_CAPS[layer]), 0);
+
+  const hasSeverePayment = signals.some((signal) => signal.layer === 'PAYMENT_TRAP');
+  const hasSevereQuishing = signals.some((signal) =>
+    signal.id === 'qr-upi-quishing' || signal.id === 'qr-ip-literal'
+  );
+  const hasMaliciousLookalike = signals.some((signal) => signal.id.startsWith('dom-lookalike-'));
+  const hasBlockedDestination = signals.some((signal) => signal.id.startsWith('dom-ssrf-blocked-'));
+  const severeSignalCount = signals.filter((signal) =>
+    signal.layer === 'PAYMENT_TRAP'
+    || signal.id === 'qr-upi-quishing'
+    || signal.id === 'qr-ip-literal'
+    || signal.id.startsWith('dom-lookalike-')
+    || signal.id.startsWith('dom-ssrf-blocked-')
+  ).length;
+  const hasSevereStack = severeSignalCount > 0 || signals.length >= 4;
+
+  const rawScore = Math.min(
+    100,
+    hasSeverePayment || hasSevereQuishing || hasMaliciousLookalike || hasBlockedDestination || hasSevereStack
+      ? Math.max(cappedCategoryScore, 75)
+      : cappedCategoryScore,
+  );
+  const score = rawScore;
+  const riskLevel: RiskLevel = score >= 60 ? 'HIGH' : score >= 40 ? 'MEDIUM' : 'LOW';
 
   const normalizedForHash = [
     lower.replace(/\s+/g, ' '),
