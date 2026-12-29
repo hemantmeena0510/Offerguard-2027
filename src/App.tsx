@@ -534,7 +534,7 @@ function App() {
                   disabled={isExpansionActive}
                   className="og-button-secondary"
                 >
-                  {expansionTarget === 'anomalies' ? 'Opening campus log…' : 'Campus signal log'}
+                  {expansionTarget === 'anomalies' ? 'Opening campus log…' : 'Campus Anomaly Log'}
                 </button>
               </div>
               <p className="og-hero__privacy">Risk signals, not a verdict · Raw offer text stays in this browser</p>
@@ -618,7 +618,7 @@ function App() {
           <div id="offer-check" className="og-workspace grid items-start gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]">
             <section
               data-reveal
-              className="og-panel interactive-card p-4 sm:p-5"
+              className="og-panel interactive-card p-4 sm:p-5 lg:sticky lg:top-6 lg:self-start"
               aria-busy={isScanning || isDecoding}
             >
               <div className="og-scanner-intro">
@@ -773,7 +773,7 @@ function App() {
                       {qrResult.rawPayload}
                     </p>
                     {(qrResult.upiVpa || qrResult.upiPayee || qrResult.upiAmount) && (
-                      <p className="mt-2 text-xs text-og-muted">
+                      <p className="mt-2 break-all text-xs text-og-muted">
                         {qrResult.upiPayee && <span>Payee: {qrResult.upiPayee} · </span>}
                         {qrResult.upiVpa && <span>UPI: {qrResult.upiVpa} · </span>}
                         {qrResult.upiAmount && <span>Amount: ₹{qrResult.upiAmount}</span>}
@@ -834,7 +834,10 @@ function App() {
                 </div>
               )}
 
-              <div key={result.scannedAt} className="result-enter space-y-5">
+              <div
+                key={result.scannedAt}
+                className={isScanning ? 'hidden' : 'result-enter space-y-5'}
+              >
                 <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
 
               {(lastRecordedScan || scanRecordError) && (
