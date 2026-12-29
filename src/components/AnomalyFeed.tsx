@@ -34,6 +34,12 @@ const STATUS_STYLES: Record<AnomalyLogEntry['status'], string> = {
   MONITORING: 'border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]',
 }
 
+const STATUS_LABELS: Record<AnomalyLogEntry['status'], string> = {
+  SPIKE_DETECTED: 'Spike detected',
+  MONITORING: 'Monitoring',
+  REPORTED_1930: 'Reported (1930)',
+}
+
 function RiskBadge({ riskLevel }: { riskLevel: AnomalyLogEntry['riskLevel'] }) {
   const color =
     riskLevel === 'HIGH' ? '#EF4444' : riskLevel === 'MEDIUM' ? '#F59E0B' : '#10B981'
@@ -188,7 +194,7 @@ export default function AnomalyFeed({
                       {entry.hitCount} {entry.hitCount === 1 ? 'hit' : 'hits'}
                     </span>
                     <span className={`rounded-full border px-2.5 py-1.5 text-[10px] font-bold ${STATUS_STYLES[entry.status]}`}>
-                      {entry.status}
+                      {STATUS_LABELS[entry.status]}
                     </span>
                   </div>
                 </div>

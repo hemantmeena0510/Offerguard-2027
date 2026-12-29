@@ -540,8 +540,12 @@ function App() {
               <p className="og-hero__privacy">Risk signals, not a verdict · Raw offer text stays in this browser</p>
             </div>
 
-            <div className="og-hero__visual" aria-hidden="true">
-              <img className="og-hero__radar-art" src={offerRadarArtwork} alt="" />
+            <div className="og-hero__visual">
+              <img
+                className="og-hero__radar-art"
+                src={offerRadarArtwork}
+                alt="OfferGuard radar scanning an internship offer for suspicious signals"
+              />
               <div className="og-visual-board">
                 <div className="og-visual-board__header">
                   <span>OfferGuard / review inputs</span>
