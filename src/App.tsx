@@ -332,9 +332,12 @@ function App() {
 
   const resetScan = () => {
     if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current)
+    if (expansionTimerRef.current !== null) window.clearTimeout(expansionTimerRef.current)
     scanTimerRef.current = null
+    expansionTimerRef.current = null
     scanRunRef.current += 1
     decodeRunRef.current += 1
+    anomalyRequestRef.current += 1
     setOfferText('')
     setSenderEmail('')
     setOfferUrl('')
@@ -349,6 +352,9 @@ function App() {
     setIsScanning(false)
     setIsDecoding(false)
     setIsDragging(false)
+    setIsExpansionActive(false)
+    setExpansionTarget(null)
+    setIsLoadingAnomalies(false)
     setScanRecordError('')
     setLastRecordedScan(null)
     setUrlInspection(null)
@@ -843,7 +849,7 @@ function App() {
                   <button
                     type="button"
                     onClick={resetScan}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-og-line-strong px-3 py-2.5 text-sm font-medium text-og-muted transition hover:border-og-line-strong hover:text-og-text"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-og-line-strong px-3 py-2.5 text-sm font-medium text-og-muted transition hover:text-og-text"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                     Clear
@@ -946,7 +952,7 @@ function App() {
               )}
 
               {hasResult && (
-              <div key={result.scannedAt} className={isScanning ? 'hidden' : 'result-enter space-y-5'}>
+              <div key={result.scannedAt} className="result-enter space-y-5">
                 <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
 
               {(lastRecordedScan || scanRecordError) && (
