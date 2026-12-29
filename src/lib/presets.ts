@@ -32,7 +32,7 @@ export const DEMO_PRESETS: DemoPreset[] = [
     offerUrl: 'https://bit.ly/wfh-student-earn',
     qrPayload: '',
     offerText:
-      'Urgent hiring for college students! Part-time task work from home — earn Rs. 4,500/day by rating apps. Join our Telegram HR channel today only via https://bit.ly/wfh-student-earn.',
+      'Urgent hiring for college students! Part-time task work from home — earn Rs. 4,500/day by rating apps. Contact us on Telegram today only via https://bit.ly/wfh-student-earn.',
   },
   {
     id: 'legit-razorpay-offer',
