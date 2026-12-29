@@ -118,7 +118,7 @@ These are deterministic demonstration inputs shipped with the application, not r
 - **SSRF defenses:** the Edge Function permits only HTTP(S), rejects credentials and local/private/reserved destinations (including private DNS answers), rechecks redirects, limits redirects to three, and applies a four-second timeout.
 - **Database access controls:** Row-Level Security is enabled on `campus_threat_logs`. Anonymous table writes are revoked; scan aggregation uses the `SECURITY DEFINER` `increment_threat_hit` RPC.
 - **Repeat-scan status:** three or more hits can mark repeated MEDIUM/HIGH fingerprints as `SPIKE_DETECTED` (`Spike detected`). LOW-risk entries remain `MONITORING`.
-- **Automated checks:** strict TypeScript build, Oxlint, and Vitest are run by the GitHub Actions workflow on pushes and pull requests to `main`.
+- **Automated checks:** strict TypeScript build, Oxlint, and 21 Vitest tests are run by the GitHub Actions workflow on pushes and pull requests to `main`.
 
 ## Incident Triage: `1930` & `cybercrime.gov.in`
 
