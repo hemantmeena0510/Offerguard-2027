@@ -141,10 +141,10 @@ export async function inspectUrlViaEdge(url: string): Promise<{
     body: { url },
   });
   if (error) {
-    return { ok: false, note: `URL inspection failed: ${error.message}` };
+    return { ok: false, ssrfBlocked: false, note: `URL inspection failed: ${error.message}` };
   }
   if (!data) {
-    return { ok: false, note: 'URL inspection returned no result.' };
+    return { ok: false, ssrfBlocked: false, note: 'URL inspection returned no result.' };
   }
 
   const finalUrl = typeof data.finalUrl === 'string' ? data.finalUrl : undefined;

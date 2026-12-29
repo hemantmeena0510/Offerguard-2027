@@ -17,6 +17,17 @@ interface InspectionResult {
   reason?: string;
 }
 
+interface DestinationCheck {
+  addresses: string[];
+  ssrfBlocked: boolean;
+  reason?: string;
+}
+
+interface HeadResponse {
+  statusCode: number;
+  location: string | null;
+}
+
 function jsonResponse(body: InspectionResult, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: CORS_HEADERS });
 }
@@ -54,8 +65,7 @@ function isBlockedIpv4(address: string): boolean {
     || (first === 100 && second >= 64 && second <= 127)
     || (first === 169 && second === 254)
     || (first === 172 && second >= 16 && second <= 31)
-    || (first === 192 && second === 0)
-    || (first === 192 && second === 0 && third === 2)
+    || (first === 192 && second === 0 && (third === 2 || (third === 0 && octets[3] !== 9 && octets[3] !== 10)))
     || (first === 192 && second === 88 && third === 99)
     || (first === 192 && second === 168)
     || (first === 198 && (second === 18 || second === 19))
@@ -127,46 +137,172 @@ function isBlockedIp(address: string): boolean {
     || isNotGlobalUnicast;
 }
 
+function isValidIp(address: string): boolean {
+  const normalized = address.replace(/^\[|\]$/g, '');
+  return parseIpv4(normalized) !== null || parseIpv6(normalized) !== null;
+}
+
 function isNoDnsDataError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
-  const dnsError = error as { ares_code?: unknown; code?: unknown };
-  return dnsError.ares_code === 'ENODATA' || dnsError.code === 'ENODATA';
+  const dnsError = error as { ares_code?: unknown; code?: unknown; name?: unknown; message?: unknown };
+  const identifiers = [dnsError.ares_code, dnsError.code, dnsError.name];
+  return identifiers.some((value) => value === 'ENODATA' || value === 'NoData')
+    || (typeof dnsError.message === 'string' && /\bENODATA\b/i.test(dnsError.message));
+}
+
+function isDnsNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const dnsError = error as { ares_code?: unknown; code?: unknown; name?: unknown; message?: unknown };
+  const codes = [dnsError.ares_code, dnsError.code, dnsError.name];
+  return codes.some((code) =>
+    typeof code === 'string' && ['NOTFOUND', 'ENOTFOUND', 'NXDOMAIN', 'NotFound'].includes(code),
+  ) || (typeof dnsError.message === 'string' && /\b(?:ENOTFOUND|NXDOMAIN)\b/i.test(dnsError.message));
 }
 
 async function resolveDnsAddresses(host: string, recordType: 'A' | 'AAAA'): Promise<string[]> {
-  try {
-    return await Deno.resolveDns(host, recordType);
-  } catch (error) {
-    if (isNoDnsDataError(error)) return [];
-    throw error;
+  return await Deno.resolveDns(host, recordType);
+}
+
+async function destinationIsSafe(hostname: string): Promise<DestinationCheck> {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
+    return {
+      addresses: [],
+      ssrfBlocked: true,
+      reason: 'Local hostnames are not allowed.',
+    };
+  }
+  if (isBlockedIp(host)) {
+    return {
+      addresses: [],
+      ssrfBlocked: true,
+      reason: 'Private, loopback, and reserved IP addresses are not allowed.',
+    };
+  }
+  if (isValidIp(host)) {
+    return { addresses: [host], ssrfBlocked: false };
+  }
+
+  const [ipv4Result, ipv6Result] = await Promise.allSettled([
+    resolveDnsAddresses(host, 'A'),
+    resolveDnsAddresses(host, 'AAAA'),
+  ]);
+  const addresses = Array.from(new Set([
+    ...(ipv4Result.status === 'fulfilled' ? ipv4Result.value : []),
+    ...(ipv6Result.status === 'fulfilled' ? ipv6Result.value : []),
+  ]));
+
+  if (addresses.some((address) => isValidIp(address) && isBlockedIp(address))) {
+    return {
+      addresses: [],
+      ssrfBlocked: true,
+      reason: 'The destination resolves to a private, loopback, or reserved IP address.',
+    };
+  }
+  const publicAddresses = addresses.filter(isValidIp);
+  if (publicAddresses.length > 0) {
+    return { addresses: publicAddresses, ssrfBlocked: false };
+  }
+
+  const dnsResults = [ipv4Result, ipv6Result];
+  const allNotFound = dnsResults.every(
+    (result) => result.status === 'rejected' && isDnsNotFoundError(result.reason),
+  );
+  const allNoRecords = dnsResults.every((result) =>
+    result.status === 'fulfilled'
+      ? result.value.length === 0
+      : isNoDnsDataError(result.reason) || isDnsNotFoundError(result.reason),
+  );
+  const reason = allNotFound
+    ? 'Could not resolve destination DNS (domain not found) — verify domain manually.'
+    : allNoRecords
+      ? 'Could not resolve destination DNS — no A or AAAA records; verify domain manually.'
+      : 'Could not resolve destination DNS — resolver unavailable or transient error; verify domain manually.';
+  return {
+    addresses: [],
+    ssrfBlocked: false,
+    reason,
+  };
+}
+
+async function writeAll(connection: Deno.Conn, data: Uint8Array): Promise<void> {
+  let written = 0;
+  while (written < data.length) {
+    const bytesWritten = await connection.write(data.subarray(written));
+    if (bytesWritten === 0) throw new Error('The destination connection closed while writing.');
+    written += bytesWritten;
   }
 }
 
-async function destinationIsSafe(hostname: string): Promise<string | null> {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
-    return 'Local hostnames are not allowed.';
-  }
-  if (isBlockedIp(host)) return 'Private, loopback, and reserved IP addresses are not allowed.';
-  if (parseIpv4(host) || host.includes(':')) return null;
+async function requestHead(
+  url: URL,
+  address: string,
+  signal: AbortSignal,
+): Promise<HeadResponse> {
+  const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  const connectionOptions: Deno.ConnectOptions = {
+    hostname: address.replace(/^\[|\]$/g, ''),
+    port,
+    transport: 'tcp',
+    signal,
+  };
+  let connection = await Deno.connect(connectionOptions);
+  let connectionClosed = false;
+  const closeConnection = () => {
+    if (connectionClosed) return;
+    connectionClosed = true;
+    connection.close();
+  };
+  signal.addEventListener('abort', closeConnection, { once: true });
 
-  let addresses: string[];
   try {
-    // ENODATA is normal for single-stack hosts; any other DNS failure blocks the destination.
-    const [ipv4Addresses, ipv6Addresses] = await Promise.all([
-      resolveDnsAddresses(host, 'A'),
-      resolveDnsAddresses(host, 'AAAA'),
-    ]);
-    addresses = [...ipv4Addresses, ...ipv6Addresses];
-  } catch {
-    return 'DNS resolution failed; the destination was blocked.';
-  }
+    if (signal.aborted) throw new Error('URL inspection was aborted.');
+    if (url.protocol === 'https:') {
+      connection = await Deno.startTls(connection, {
+        hostname: url.hostname.replace(/^\[|\]$/g, ''),
+      });
+      connectionClosed = false;
+      if (signal.aborted) throw new Error('URL inspection was aborted.');
+    }
 
-  if (addresses.length === 0) return 'The destination could not be safely resolved.';
-  if (addresses.some(isBlockedIp)) {
-    return 'The destination resolves to a private, loopback, or reserved IP address.';
+    const requestTarget = `${url.pathname}${url.search}` || '/';
+    const request = [
+      `HEAD ${requestTarget} HTTP/1.1`,
+      `Host: ${url.host}`,
+      'User-Agent: OfferGuard URL Inspector',
+      'Connection: close',
+      '',
+      '',
+    ].join('\r\n');
+    await writeAll(connection, new TextEncoder().encode(request));
+
+    let responseLength = 0;
+    let responseText = '';
+    const decoder = new TextDecoder();
+    const buffer = new Uint8Array(4_096);
+    while (responseLength < 16_384) {
+      const bytesRead = await connection.read(buffer);
+      if (bytesRead === null) break;
+      const chunk = buffer.slice(0, bytesRead);
+      responseLength += bytesRead;
+      responseText += decoder.decode(chunk, { stream: true });
+      if (responseText.includes('\r\n\r\n')) break;
+    }
+
+    const headerEnd = responseText.indexOf('\r\n\r\n');
+    if (headerEnd < 0) throw new Error('The destination returned invalid HTTP headers.');
+    const headerLines = responseText.slice(0, headerEnd).split('\r\n');
+    const statusMatch = headerLines[0].match(/^HTTP\/\d(?:\.\d)?\s+(\d{3})(?:\s|$)/);
+    if (!statusMatch) throw new Error('The destination returned an invalid HTTP status line.');
+    const locationLine = headerLines.find((line) => /^location:/i.test(line));
+    return {
+      statusCode: Number(statusMatch[1]),
+      location: locationLine?.slice(locationLine.indexOf(':') + 1).trim() ?? null,
+    };
+  } finally {
+    signal.removeEventListener('abort', closeConnection);
+    closeConnection();
   }
-  return null;
 }
 
 async function inspectTarget(startUrl: URL, signal: AbortSignal): Promise<InspectionResult> {
@@ -196,31 +332,39 @@ async function inspectTarget(startUrl: URL, signal: AbortSignal): Promise<Inspec
       };
     }
 
-    const blockedReason = await destinationIsSafe(currentUrl.hostname);
-    if (blockedReason) {
+    const destination = await destinationIsSafe(currentUrl.hostname);
+    if (destination.reason) {
       return {
         finalUrl: currentUrl.href,
         statusCode: 0,
         redirectCount,
         isHttps: currentUrl.protocol === 'https:',
-        ssrfBlocked: true,
-        reason: blockedReason,
+        ssrfBlocked: destination.ssrfBlocked,
+        reason: destination.reason,
       };
     }
 
-    const response = await fetch(currentUrl, {
-      method: 'HEAD',
-      redirect: 'manual',
-      signal,
-      headers: { 'User-Agent': 'OfferGuard URL Inspector' },
-    });
+    let response: HeadResponse | undefined;
+    let lastConnectionError: unknown;
+    for (const address of destination.addresses) {
+      try {
+        response = await requestHead(currentUrl, address, signal);
+        break;
+      } catch (error) {
+        lastConnectionError = error;
+        if (signal.aborted) throw error;
+      }
+    }
+    if (!response) {
+      throw lastConnectionError ?? new Error('No public destination address was available.');
+    }
 
-    const location = response.headers.get('location');
-    if (location && [301, 302, 303, 307, 308].includes(response.status)) {
+    const location = response.location;
+    if (location && [301, 302, 303, 307, 308].includes(response.statusCode)) {
       if (redirectCount >= MAX_REDIRECTS) {
         return {
           finalUrl: currentUrl.href,
-          statusCode: response.status,
+          statusCode: response.statusCode,
           redirectCount,
           isHttps: currentUrl.protocol === 'https:',
           ssrfBlocked: false,
@@ -233,7 +377,7 @@ async function inspectTarget(startUrl: URL, signal: AbortSignal): Promise<Inspec
       } catch {
         return {
           finalUrl: currentUrl.href,
-          statusCode: response.status,
+          statusCode: response.statusCode,
           redirectCount,
           isHttps: currentUrl.protocol === 'https:',
           ssrfBlocked: false,
@@ -246,7 +390,7 @@ async function inspectTarget(startUrl: URL, signal: AbortSignal): Promise<Inspec
 
     return {
       finalUrl: currentUrl.href,
-      statusCode: response.status,
+      statusCode: response.statusCode,
       redirectCount,
       isHttps: currentUrl.protocol === 'https:',
       ssrfBlocked: false,
