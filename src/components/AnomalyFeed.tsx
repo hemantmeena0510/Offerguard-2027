@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Activity, Filter, LoaderCircle, RefreshCw, ShieldAlert } from 'lucide-react'
+import { riskAwareAnomalyStatus } from '../lib/threatApi'
 import type { AnomalyLogEntry, ThreatVector } from '../types/scan'
 
 type VectorFilter = 'ALL' | ThreatVector
@@ -167,33 +168,37 @@ export default function AnomalyFeed({
                 : 'No campus pattern records have been returned for this vector.'}
             </div>
           ) : (
-            visibleLogs.map((entry) => (
-              <article key={entry.id} className="og-campus-entry interactive-card rounded-xl border border-og-line bg-og-bg p-4">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-og-green">{entry.fingerprint}</span>
-                      <RiskBadge riskLevel={entry.riskLevel} />
-                      <span className="rounded-full border border-og-line-strong px-2 py-0.5 text-[10px] text-og-muted">
-                        {VECTOR_LABELS[entry.vector]}
+            visibleLogs.map((entry) => {
+              const status = riskAwareAnomalyStatus(entry.riskLevel, entry.hitCount, entry.status)
+
+              return (
+                <article key={entry.id} className="og-campus-entry interactive-card rounded-xl border border-og-line bg-og-bg p-4">
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-og-green">{entry.fingerprint}</span>
+                        <RiskBadge riskLevel={entry.riskLevel} />
+                        <span className="rounded-full border border-og-line-strong px-2 py-0.5 text-[10px] text-og-muted">
+                          {VECTOR_LABELS[entry.vector]}
+                        </span>
+                      </div>
+                      <h2 className="mt-2 font-medium text-white">{entry.topSignal}</h2>
+                      <p className="mt-1 text-xs text-og-muted">
+                        {entry.campusTag} · {formatTimestamp(entry.timestamp)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <span className="rounded-lg border border-og-line-strong px-2.5 py-1.5 text-xs text-og-muted">
+                        {entry.hitCount} {entry.hitCount === 1 ? 'hit' : 'hits'}
+                      </span>
+                      <span className={`rounded-full border px-2.5 py-1.5 text-[10px] font-bold ${STATUS_STYLES[status]}`}>
+                        {status}
                       </span>
                     </div>
-                    <h2 className="mt-2 font-medium text-white">{entry.topSignal}</h2>
-                    <p className="mt-1 text-xs text-og-muted">
-                      {entry.campusTag} · {formatTimestamp(entry.timestamp)}
-                    </p>
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <span className="rounded-lg border border-og-line-strong px-2.5 py-1.5 text-xs text-og-muted">
-                      {entry.hitCount} {entry.hitCount === 1 ? 'hit' : 'hits'}
-                    </span>
-                    <span className={`rounded-full border px-2.5 py-1.5 text-[10px] font-bold ${STATUS_STYLES[entry.status]}`}>
-                      {entry.status}
-                    </span>
-                  </div>
-                </div>
-              </article>
-            ))
+                </article>
+              )
+            })
           )}
         </div>
       </div>

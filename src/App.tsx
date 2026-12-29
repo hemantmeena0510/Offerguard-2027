@@ -30,6 +30,7 @@ import {
   fetchCampusAnomalies,
   inspectUrlViaEdge,
   recordAnonymousScan,
+  riskAwareAnomalyStatus,
 } from './lib/threatApi'
 import { isSupabaseConfigured } from './lib/supabaseClient'
 import type {
@@ -259,11 +260,11 @@ function App() {
           if (!existingEntry) return [savedScan, ...entries].slice(0, 100)
 
           const hitCount = existingEntry.hitCount + 1
-          const status = existingEntry.status === 'REPORTED_1930'
-            ? existingEntry.status
-            : hitCount >= 3
-              ? 'SPIKE_DETECTED'
-              : existingEntry.status
+          const status = riskAwareAnomalyStatus(
+            savedScan.riskLevel,
+            hitCount,
+            existingEntry.status,
+          )
 
           return [
             { ...savedScan, id: existingEntry.id, hitCount, status },
