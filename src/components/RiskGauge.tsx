@@ -109,6 +109,10 @@ export default function RiskGauge({ score, riskLevel, fingerprint }: RiskGaugePr
         <p>{guidance.message}</p>
       </div>
 
+      <p className="mt-2 text-[10px] leading-4 text-og-dim">
+        Scores are capped per threat layer to prevent single-category inflation.
+      </p>
+
       <div className="mt-3 rounded-lg border border-og-line bg-og-bg px-3 py-2">
         <p className="text-[10px] font-medium uppercase tracking-wider text-og-dim">Scan fingerprint</p>
         <p className="mt-1 break-all font-mono text-xs text-og-green">{fingerprint}</p>
