@@ -30,6 +30,7 @@ import {
   fetchCampusAnomalies,
   inspectUrlViaEdge,
   recordAnonymousScan,
+  riskAwareAnomalyStatus,
 } from './lib/threatApi'
 import { isSupabaseConfigured } from './lib/supabaseClient'
 import type {
@@ -259,11 +260,11 @@ function App() {
           if (!existingEntry) return [savedScan, ...entries].slice(0, 100)
 
           const hitCount = existingEntry.hitCount + 1
-          const status = existingEntry.status === 'REPORTED_1930'
-            ? existingEntry.status
-            : hitCount >= 3
-              ? 'SPIKE_DETECTED'
-              : existingEntry.status
+          const status = riskAwareAnomalyStatus(
+            savedScan.riskLevel,
+            hitCount,
+            existingEntry.status,
+          )
 
           return [
             { ...savedScan, id: existingEntry.id, hitCount, status },
@@ -876,9 +877,18 @@ function App() {
                     <p className="mt-2 text-xs text-[#FCA5A5]">Inspection request failed: {urlInspection.error}</p>
                   )}
                   {urlInspection.result && (
-                    <div className={`mt-2 text-xs ${urlInspection.result.ssrfBlocked ? 'text-[#FCA5A5]' : 'text-slate-300'}`}>
+                    <div className={`mt-2 text-xs ${
+                      urlInspection.result.ssrfBlocked === true
+                        ? 'text-[#FCA5A5]'
+                        : urlInspection.result.ok
+                          ? 'text-slate-300'
+                          : 'text-amber-300'
+                    }`}>
                       <p>
-                        {urlInspection.result.ssrfBlocked ? 'Blocked by SSRF protection. ' : ''}
+                        {urlInspection.result.ssrfBlocked === true ? 'Blocked by SSRF protection. ' : ''}
+                        {urlInspection.result.ssrfBlocked !== true
+                          && !urlInspection.result.ok
+                          && 'Inspection unavailable. '}
                         {urlInspection.result.note}
                         {urlInspection.result.redirectCount !== undefined
                           ? ` · ${urlInspection.result.redirectCount} redirect${urlInspection.result.redirectCount === 1 ? '' : 's'}`

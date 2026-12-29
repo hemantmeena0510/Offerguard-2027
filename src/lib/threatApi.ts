@@ -32,6 +32,17 @@ function isStatus(value: unknown): value is AnomalyLogEntry['status'] {
   return typeof value === 'string' && VALID_STATUSES.some((status) => status === value);
 }
 
+export function riskAwareAnomalyStatus(
+  riskLevel: AnomalyLogEntry['riskLevel'],
+  hitCount: number,
+  currentStatus: AnomalyLogEntry['status'],
+): AnomalyLogEntry['status'] {
+  if (riskLevel === 'LOW') return 'MONITORING';
+  if (currentStatus === 'REPORTED_1930') return currentStatus;
+  if (hitCount >= 3) return 'SPIKE_DETECTED';
+  return currentStatus;
+}
+
 function mapCampusThreatRow(value: unknown): AnomalyLogEntry {
   if (!isRecord(value)
     || typeof value.id !== 'string'
@@ -57,7 +68,7 @@ function mapCampusThreatRow(value: unknown): AnomalyLogEntry {
     campusTag: value.campus_tag ?? DEFAULT_CAMPUS_TAG,
     topSignal: value.top_signal,
     hitCount: value.hit_count,
-    status: value.status,
+    status: riskAwareAnomalyStatus(value.risk_level, value.hit_count, value.status),
   };
 }
 
@@ -97,7 +108,7 @@ export async function recordAnonymousScan(
       campusTag: entryCampusTag,
       topSignal,
       hitCount: 1,
-      status: 'MONITORING',
+      status: riskAwareAnomalyStatus(result.riskLevel, 1, 'MONITORING'),
     };
   }
 
@@ -141,10 +152,10 @@ export async function inspectUrlViaEdge(url: string): Promise<{
     body: { url },
   });
   if (error) {
-    return { ok: false, note: `URL inspection failed: ${error.message}` };
+    return { ok: false, ssrfBlocked: false, note: `URL inspection failed: ${error.message}` };
   }
   if (!data) {
-    return { ok: false, note: 'URL inspection returned no result.' };
+    return { ok: false, ssrfBlocked: false, note: 'URL inspection returned no result.' };
   }
 
   const finalUrl = typeof data.finalUrl === 'string' ? data.finalUrl : undefined;

@@ -9,6 +9,12 @@ import type {
 
 const UPI_REGEX = /\b[a-zA-Z0-9._-]{2,}@(okaxis|okhdfcbank|okicici|oksbi|ybl|ibl|axl|paytm|upi|apl|fbl)\b/gi;
 const EMAIL_REGEX = /\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g;
+const CURRENCY_AMOUNT_REGEX = /(?:rs\.?|inr|₹)\s*\d[\d,]*(?:\.\d{1,2})?/gi;
+const COMPENSATION_CONTEXT_REGEX =
+  /\b(?:stipend|salary|ctc|package|compensation|earn(?:ing)?s?|lpa)\b|\bper\s+(?:month|mo)\b|\/\s*(?:month|mo)\b/i;
+const PAYMENT_CONTEXT_REGEX =
+  /\b(?:pay(?:ment)?|fee|deposit|refundable|registration|verification|onboarding|laptop|security|charge|transfer|upi|processing)\b/i;
+const AMOUNT_CONTEXT_RADIUS = 80;
 
 const FREE_WEBMAIL_DOMAINS = [
   'gmail.com',
@@ -112,6 +118,51 @@ function isPrivateOrLocalHost(host: string): boolean {
     || (first === 192 && second === 168);
 }
 
+function distanceToNearestContext(
+  text: string,
+  start: number,
+  end: number,
+  contextRegex: RegExp,
+): number {
+  const contextPattern = new RegExp(contextRegex.source, `${contextRegex.flags}g`);
+  const before = text.slice(Math.max(0, start - AMOUNT_CONTEXT_RADIUS), start);
+  const after = text.slice(end, end + AMOUNT_CONTEXT_RADIUS);
+  let nearestBefore = Number.POSITIVE_INFINITY;
+
+  for (const match of before.matchAll(contextPattern)) {
+    nearestBefore = before.length - (match.index ?? 0) - match[0].length;
+  }
+
+  const afterPattern = new RegExp(contextRegex.source, contextRegex.flags);
+  const afterMatch = after.match(afterPattern);
+  const nearestAfter = afterMatch?.index ?? Number.POSITIVE_INFINITY;
+  return Math.min(nearestBefore, nearestAfter);
+}
+
+function findExplicitPayAmount(text: string): string | undefined {
+  const candidates = Array.from(text.matchAll(CURRENCY_AMOUNT_REGEX))
+    .map((match) => {
+      const evidence = match[0];
+      const start = match.index ?? 0;
+      const end = start + evidence.length;
+      return {
+        evidence,
+        start,
+        paymentDistance: distanceToNearestContext(text, start, end, PAYMENT_CONTEXT_REGEX),
+        compensationDistance: distanceToNearestContext(text, start, end, COMPENSATION_CONTEXT_REGEX),
+      };
+    })
+    .filter((candidate) =>
+      candidate.paymentDistance <= AMOUNT_CONTEXT_RADIUS
+      && candidate.paymentDistance < candidate.compensationDistance,
+    )
+    .sort((left, right) =>
+      left.paymentDistance - right.paymentDistance || left.start - right.start,
+    );
+
+  return candidates[0]?.evidence;
+}
+
 function buildComplaintDraft(
   score: number,
   riskLevel: RiskLevel,
@@ -182,15 +233,15 @@ export function analyzeOffer(input: ScanInput): ScanResult {
     });
   }
 
-  const rupeeAskMatch = text.match(/(?:rs\.?|inr|₹)\s*\d[\d,]*(?:\.\d{1,2})?/i);
-  if (rupeeAskMatch && /(pay|send|transfer|deposit|upi|qr|scan)/i.test(lower)) {
+  const rupeeAsk = findExplicitPayAmount(text);
+  if (rupeeAsk) {
     signals.push({
       id: 'pay-rupee-demand',
       layer: 'PAYMENT_TRAP',
       title: 'Explicit Monetary Transfer Requested',
-      detail: `Offer asks the candidate to pay ${rupeeAskMatch[0]} during hiring or onboarding.`,
+      detail: `Offer asks the candidate to pay ${rupeeAsk} during hiring or onboarding.`,
       weight: 45,
-      evidence: rupeeAskMatch[0],
+      evidence: rupeeAsk,
     });
   }
 
