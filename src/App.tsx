@@ -131,6 +131,7 @@ function App() {
   const [result, setResult] = useState<ScanResult>(() =>
     analyzeOffer(createScanInput(initialPreset)),
   )
+  const [hasResult, setHasResult] = useState(true)
   const [completedInput, setCompletedInput] = useState<ScanInput | null>(null)
   const [error, setError] = useState('')
   const [isScanning, setIsScanning] = useState(false)
@@ -149,6 +150,7 @@ function App() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const resultsRef = useRef<HTMLElement | null>(null)
   const scanTimerRef = useRef<number | null>(null)
+  const decodeRunRef = useRef(0)
   const expansionTimerRef = useRef<number | null>(null)
   const scanRunRef = useRef(0)
   const anomalyRequestRef = useRef(0)
@@ -290,6 +292,7 @@ function App() {
     const scanId = ++scanRunRef.current
     const nextResult = analyzeOffer(input)
     setArtworkSequence((sequence) => sequence + 1)
+    setHasResult(false)
     setIsScanning(true)
     setError('')
     setScanRecordError('')
@@ -297,6 +300,7 @@ function App() {
     setUrlInspection(null)
     scanTimerRef.current = window.setTimeout(() => {
       setResult(nextResult)
+      setHasResult(true)
       setCompletedInput(input)
       setIsScanning(false)
       scanTimerRef.current = null
@@ -314,7 +318,40 @@ function App() {
       return
     }
 
-    completeScan(currentScanInput(payload), true)
+    const input = currentScanInput(payload)
+    const manualVector: ThreatVector = input.qrPayload
+      ? 'QR_QUISHING'
+      : input.offerUrl
+        ? 'PHISHING_URL'
+        : input.senderEmail
+          ? 'EMAIL_OFFER'
+          : 'WHATSAPP_TEXT'
+    completeScan({ ...input, vector: manualVector }, true)
+  }
+
+  const resetScan = () => {
+    if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current)
+    scanTimerRef.current = null
+    scanRunRef.current += 1
+    decodeRunRef.current += 1
+    setOfferText('')
+    setSenderEmail('')
+    setOfferUrl('')
+    setVector('WHATSAPP_TEXT')
+    setQrPayload('')
+    setQrResult(null)
+    setSelectedPresetId('')
+    setCompletedInput(null)
+    setError('')
+    setResult(analyzeOffer({ offerText: '', vector: 'WHATSAPP_TEXT' }))
+    setHasResult(false)
+    setIsScanning(false)
+    setIsDecoding(false)
+    setIsDragging(false)
+    setScanRecordError('')
+    setLastRecordedScan(null)
+    setUrlInspection(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
   const choosePreset = (preset: DemoPreset) => {
@@ -374,18 +411,21 @@ function App() {
       return
     }
 
+    const decodeId = ++decodeRunRef.current
     setIsDecoding(true)
     setError('')
     try {
       const decoded = await decodeQrFromImageFile(file)
+      if (decodeId !== decodeRunRef.current) return
       setQrResult(decoded)
       setQrPayload(decoded.rawPayload)
       setSelectedPresetId('')
       completeScan(currentScanInput(decoded.rawPayload), true)
     } catch (decodeError) {
+      if (decodeId !== decodeRunRef.current) return
       setError(decodeError instanceof Error ? decodeError.message : 'The QR image could not be decoded.')
     } finally {
-      setIsDecoding(false)
+      if (decodeId === decodeRunRef.current) setIsDecoding(false)
     }
   }
 
@@ -623,7 +663,7 @@ function App() {
           <div id="offer-check" className="og-workspace grid items-start gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]">
             <section
               data-reveal
-              className="og-panel interactive-card p-4 sm:p-5 lg:sticky lg:top-6 lg:self-start"
+              className="og-panel interactive-card p-4 sm:p-5 lg:sticky lg:top-24 lg:self-start"
               aria-busy={isScanning || isDecoding}
             >
               <div className="og-scanner-intro">
@@ -798,21 +838,31 @@ function App() {
                 <p className="max-w-md text-xs leading-5 text-og-muted">
                   Offer analysis stays in your browser. When configured, only the anonymous fingerprint and threat metadata are saved; the extracted URL is inspected separately.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => runScan()}
-                  disabled={isScanning || isDecoding}
-                  aria-busy={isScanning || isDecoding}
-                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-og-green px-5 py-3 text-sm font-bold text-og-bg transition hover:bg-og-green-bright disabled:cursor-wait disabled:opacity-75"
-                >
-                  {isScanning ? (
-                    <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Search className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isScanning ? 'Analyzing signals…' : 'Run threat scan'}
-                  {!isScanning && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetScan}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-og-line-strong px-3 py-2.5 text-sm font-medium text-og-muted transition hover:border-og-line-strong hover:text-og-text"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => runScan()}
+                    disabled={isScanning || isDecoding}
+                    aria-busy={isScanning || isDecoding}
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-og-green px-5 py-3 text-sm font-bold text-og-bg transition hover:bg-og-green-bright disabled:cursor-wait disabled:opacity-75"
+                  >
+                    {isScanning ? (
+                      <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Search className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {isScanning ? 'Analyzing signals…' : 'Run threat scan'}
+                    {!isScanning && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -823,7 +873,7 @@ function App() {
               aria-label="Scan results"
               aria-busy={isScanning}
             >
-              {hasCurrentScan && !isScanning && (
+              {hasCurrentScan && hasResult && !isScanning && (
                 <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
                   Analysis complete. {result.riskLevel} risk, {result.score} out of 100, with{' '}
                   {result.signals.length} detected signal{result.signals.length === 1 ? '' : 's'}.
@@ -839,10 +889,17 @@ function App() {
                 </div>
               )}
 
-              <div
-                key={result.scannedAt}
-                className={isScanning ? 'hidden' : 'result-enter space-y-5'}
-              >
+              {!hasResult && !isScanning && (
+                <div className="rounded-xl border border-dashed border-og-line-strong bg-og-surface p-6 text-center">
+                  <p className="text-sm font-medium text-og-text">Ready for a new check</p>
+                  <p className="mt-1 text-xs leading-5 text-og-muted">
+                    Add an offer message, recruiter email, URL, or QR code to see scan results here.
+                  </p>
+                </div>
+              )}
+
+              {hasResult && (
+              <div key={result.scannedAt} className={isScanning ? 'hidden' : 'result-enter space-y-5'}>
                 <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
 
               {(lastRecordedScan || scanRecordError) && (
@@ -981,6 +1038,7 @@ function App() {
 
               <TriagePanel complaintDraft={result.complaintDraft} />
               </div>
+              )}
             </section>
           </div>
 
