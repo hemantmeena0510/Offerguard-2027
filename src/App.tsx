@@ -227,13 +227,7 @@ function App() {
   })
 
   const persistScanResult = async (scanResult: ScanResult, scanId: number) => {
-    const url = scanResult.extractedUrls[0]
-    setUrlInspection(url ? { url, pending: true } : null)
-
-    const [recordOutcome, inspectionOutcome] = await Promise.all([
-      captureBackendOperation(recordAnonymousScan(scanResult)),
-      url ? captureBackendOperation(inspectUrlViaEdge(url)) : Promise.resolve(null),
-    ])
+    const recordOutcome = await captureBackendOperation(recordAnonymousScan(scanResult))
 
     if (scanId !== scanRunRef.current) return
 
@@ -277,14 +271,19 @@ function App() {
     } else {
       setScanRecordError(recordOutcome.error)
     }
+  }
 
-    if (url && inspectionOutcome) {
+  const inspectUrlForScan = (url: string, scanId: number) => {
+    setUrlInspection({ url, pending: true })
+    void captureBackendOperation(inspectUrlViaEdge(url)).then((inspectionOutcome) => {
+      if (scanId !== scanRunRef.current) return
+
       if ('value' in inspectionOutcome) {
         setUrlInspection({ url, pending: false, result: inspectionOutcome.value })
       } else {
         setUrlInspection({ url, pending: false, error: inspectionOutcome.error })
       }
-    }
+    })
   }
 
   const completeScan = (input: ScanInput, scrollToResults = false) => {
@@ -297,7 +296,9 @@ function App() {
     setError('')
     setScanRecordError('')
     setLastRecordedScan(null)
-    setUrlInspection(null)
+    const url = nextResult.extractedUrls[0]
+    if (url) inspectUrlForScan(url, scanId)
+    else setUrlInspection(null)
     scanTimerRef.current = window.setTimeout(() => {
       setResult(nextResult)
       setHasResult(true)
@@ -889,36 +890,6 @@ function App() {
                 </div>
               )}
 
-              {!hasResult && !isScanning && (
-                <div className="rounded-xl border border-dashed border-og-line-strong bg-og-surface p-6 text-center">
-                  <p className="text-sm font-medium text-og-text">Ready for a new check</p>
-                  <p className="mt-1 text-xs leading-5 text-og-muted">
-                    Add an offer message, recruiter email, URL, or QR code to see scan results here.
-                  </p>
-                </div>
-              )}
-
-              {hasResult && (
-              <div key={result.scannedAt} className={isScanning ? 'hidden' : 'result-enter space-y-5'}>
-                <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
-
-              {(lastRecordedScan || scanRecordError) && (
-                <p
-                  role={scanRecordError ? 'alert' : 'status'}
-                  className={`rounded-xl border px-3 py-2 text-xs ${
-                    scanRecordError
-                      ? 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]'
-                      : 'border-[#10B981]/30 bg-[#10B981]/5 text-[#10B981]'
-                  }`}
-                >
-                  {scanRecordError
-                    ? `Could not record anonymous scan metadata: ${scanRecordError}`
-                    : isSupabaseConfigured
-                      ? `Anonymous scan metadata recorded · ${lastRecordedScan?.hitCount} campus hit${lastRecordedScan?.hitCount === 1 ? '' : 's'}`
-                      : 'Scan metadata remains in local demo state; nothing was uploaded.'}
-                </p>
-              )}
-
               {urlInspection && (
                 <div
                   role={urlInspection.pending ? 'status' : 'group'}
@@ -927,7 +898,11 @@ function App() {
                 >
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
                     {urlInspection.pending && <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[#B8FF2C]" aria-hidden="true" />}
-                    <span>{urlInspection.pending ? 'Inspecting extracted URL…' : 'Extracted URL inspection'}</span>
+                    <span>
+                      {urlInspection.pending
+                        ? 'Checking URL safety via Edge Function...'
+                        : 'Extracted URL inspection'}
+                    </span>
                   </div>
                   <p className="mt-2 break-all font-mono text-[11px] leading-5 text-slate-400">{urlInspection.url}</p>
                   {urlInspection.error && (
@@ -959,6 +934,36 @@ function App() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {!hasResult && !isScanning && (
+                <div className="rounded-xl border border-dashed border-og-line-strong bg-og-surface p-6 text-center">
+                  <p className="text-sm font-medium text-og-text">Ready for a new check</p>
+                  <p className="mt-1 text-xs leading-5 text-og-muted">
+                    Add an offer message, recruiter email, URL, or QR code to see scan results here.
+                  </p>
+                </div>
+              )}
+
+              {hasResult && (
+              <div key={result.scannedAt} className={isScanning ? 'hidden' : 'result-enter space-y-5'}>
+                <RiskGauge score={result.score} riskLevel={result.riskLevel} fingerprint={result.fingerprint} />
+
+              {(lastRecordedScan || scanRecordError) && (
+                <p
+                  role={scanRecordError ? 'alert' : 'status'}
+                  className={`rounded-xl border px-3 py-2 text-xs ${
+                    scanRecordError
+                      ? 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]'
+                      : 'border-[#10B981]/30 bg-[#10B981]/5 text-[#10B981]'
+                  }`}
+                >
+                  {scanRecordError
+                    ? `Could not record anonymous scan metadata: ${scanRecordError}`
+                    : isSupabaseConfigured
+                      ? `Anonymous scan metadata recorded · ${lastRecordedScan?.hitCount} campus hit${lastRecordedScan?.hitCount === 1 ? '' : 's'}`
+                      : 'Scan metadata remains in local demo state; nothing was uploaded.'}
+                </p>
               )}
 
               <div className="og-panel interactive-card p-4 sm:p-5">
