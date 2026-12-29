@@ -12,6 +12,23 @@ describe('analyzeOffer', () => {
     expect(signalIds).toContain('dom-free-webmail');
   });
 
+  it('uses the upfront fee, not the stipend, as monetary evidence for TCS', () => {
+    const result = analyzeOffer(DEMO_PRESETS[0]);
+    const feeSignal = result.signals.find((signal) => signal.id === 'pay-rupee-demand');
+
+    expect(feeSignal?.evidence).toBe('Rs. 1,499');
+    expect(feeSignal?.evidence).not.toContain('25,000');
+  });
+
+  it('does not classify a stipend amount as an upfront payment demand', () => {
+    const result = analyzeOffer({
+      offerText: 'We pay a monthly stipend of Rs. 25,000/month for this internship role.',
+      vector: 'EMAIL_OFFER',
+    });
+
+    expect(result.signals.map((signal) => signal.id)).not.toContain('pay-rupee-demand');
+  });
+
   it('flags the fake Amazon lookalike portal and upfront fee', () => {
     const result = analyzeOffer(DEMO_PRESETS[1]);
     const signalIds = result.signals.map((signal) => signal.id);
@@ -135,6 +152,18 @@ describe('analyzeOffer', () => {
 
     expect(result.riskLevel).toBe('LOW');
     expect(result.score).toBeLessThan(40);
+  });
+
+  it('keeps every demo preset score aligned with its advertised risk badge', () => {
+    for (const preset of DEMO_PRESETS) {
+      const result = analyzeOffer(preset);
+
+      expect(result.riskLevel).toBe(preset.badge);
+      if (preset.id === 'telegram-task-scam') {
+        expect(result.score).toBeGreaterThanOrEqual(40);
+        expect(result.score).toBeLessThanOrEqual(59);
+      }
+    }
   });
 
   it('produces a consistent fingerprint in the documented format', () => {
