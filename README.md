@@ -1,5 +1,7 @@
 # OfferGuard
 
+[![CI](https://github.com/team-zerolatency01/Offerguard-2027/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/team-zerolatency01/Offerguard-2027/actions/workflows/ci.yml)
+
 **INCURSION 2027 · Track Firewall Zero · Problem Statement FZ-1**
 
 **Team Zero Latency** — Rohit Kumar, Hemant Meena, Rishabh Gupta · IIIT Sonepat
@@ -77,5 +79,5 @@ The Edge Function uses the project's Supabase function URL and does not require 
 
 ## Demo
 
-- **Live Demo URL:** _[https://offerguard-2027-three.vercel.app]_
+- **Live Demo URL:** [OfferGuard](https://offerguard-2027-three.vercel.app)
 - **Demo Video:** _[Add demo video link]_

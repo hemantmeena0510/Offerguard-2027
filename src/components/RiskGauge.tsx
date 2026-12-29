@@ -71,16 +71,18 @@ export default function RiskGauge({ score, riskLevel, fingerprint }: RiskGaugePr
             strokeWidth="14"
             strokeLinecap="round"
           />
-          <path
-            d="M 20 100 A 80 80 0 0 1 180 100"
-            pathLength="100"
-            fill="none"
-            stroke={color}
-            strokeWidth="14"
-            strokeLinecap="round"
-            strokeDasharray="var(--og-risk-score)"
-            className="og-risk-gauge__arc"
-          />
+          {normalizedScore > 0 && (
+            <path
+              d="M 20 100 A 80 80 0 0 1 180 100"
+              pathLength="100"
+              fill="none"
+              stroke={color}
+              strokeWidth="14"
+              strokeLinecap="round"
+              strokeDasharray="var(--og-risk-score)"
+              className="og-risk-gauge__arc"
+            />
+          )}
           <g className="og-risk-gauge__needle">
             <line
               x1="100"
@@ -98,7 +100,7 @@ export default function RiskGauge({ score, riskLevel, fingerprint }: RiskGaugePr
         </svg>
         <div className="absolute inset-x-0 bottom-1 text-center">
           <span className="text-3xl font-bold tabular-nums text-white transition-colors duration-300">{normalizedScore}</span>
-          <span className="ml-1 text-xs text-og-muted">/ 100</span>
+          <span className="text-xs text-og-muted">{' / 100'}</span>
         </div>
       </div>
 

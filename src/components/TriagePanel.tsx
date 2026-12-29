@@ -76,7 +76,12 @@ export default function TriagePanel({ complaintDraft }: TriagePanelProps) {
         </div>
       </div>
 
-      <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Incident response scenarios" aria-orientation="horizontal">
+      <div
+        className="mt-5 flex flex-wrap gap-2 lg:grid lg:grid-cols-3"
+        role="tablist"
+        aria-label="Incident response scenarios"
+        aria-orientation="horizontal"
+      >
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -91,7 +96,7 @@ export default function TriagePanel({ complaintDraft }: TriagePanelProps) {
               const nextTab = handleTabKeyDown(event, id)
               if (nextTab) setActiveTab(nextTab)
             }}
-            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition lg:min-w-0 lg:justify-center lg:gap-1 lg:whitespace-nowrap lg:px-2 lg:text-[11px] ${
               activeTab === id
                 ? 'border-og-green/50 bg-og-green/10 text-og-green'
                 : 'border-og-line-strong text-og-muted hover:border-og-line-strong'
