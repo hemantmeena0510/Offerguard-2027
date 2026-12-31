@@ -27,7 +27,7 @@
 | What | Link |
 |---|---|
 | **Live production app** | [offerguard-2027-three.vercel.app](https://offerguard-2027-three.vercel.app) |
-| **Demo video (3–5 min)** | [Watch the OfferGuard demo](https://drive.google.com/drive/folders/1zeg6P_trW5ZTRnH5IHKq93KhbC2VHMXM) |
+| **Demo video (3–5 min)** | [Watch the OfferGuard demo](https://drive.google.com/drive/folders/1qx-YsnMsQpeV_aHze1ycaVjl0eUxdrib?usp=sharing) |
 | **Hackathon & track** | INCURSION 2027, Dr. D. Y. Patil Institute of Technology, Pune · **Firewall Zero** · **FZ-1: Quishing-to-Incident: Unified Threat Detection Across Phishing, QR Codes, and Log Anomalies** |
 
 ## The Problem & Why OfferGuard
